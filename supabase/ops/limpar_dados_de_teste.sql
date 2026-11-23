@@ -25,6 +25,12 @@
 --       TODOS os convites. Admins ativos ficam com perfil, fotos, push e passkeys.
 --   SEMPRE MANTIDAS: veiculos (inclusive o km atual), configuracoes, ia_configuracoes, saudacoes.
 --   storage.*: o SQL so CONTA os arquivos por bucket; quem apaga e app.ops.limpar_storage (DEPOIS deste).
+--   FORA DE public: materialized view em public, ou tabela/materialized view nos schemas proprios bi e
+--     privado (hoje so views e funcoes), guardaria copia dos dados de teste: recusa (LD004). Os schemas
+--     do Supabase (auth, storage, cron, ...) nao entram nesta checagem.
+--   SEQUENCIAS/IDENTITIES (auditoria.id, ia_uso.id) NAO sao reiniciadas DE PROPOSITO: max(auditoria.id)
+--     e o marcador de "ha atualizacao" dos clientes (atualizacoes_versao); reiniciar repetiria um marcador
+--     antigo. Depois da limpeza os ids continuam acima de zero. Nao acrescente RESTART IDENTITY.
 --
 -- COMO APAGA (tudo em uma unica transacao: ou apaga tudo ou nao apaga nada)
 --   Desliga SOMENTE os gatilhos NOMEADOS que bloqueiam o DELETE das tabelas do modo escolhido e os
@@ -34,6 +40,8 @@
 --   requisicoes_arquivadas nao tem gatilho de DELETE (desarquivar e DELETE por desenho).
 --   No modo false, antes de apagar perfis confere se alguma linha que FICA (ex.: auditoria preservada,
 --   saudacoes, foto de admin) aponta para conta a apagar: se houver, recusa (LD009) sem apagar nada.
+--   As posicoes nas listas abaixo sao CALCULADAS (array_position); listas de tamanhos diferentes ou fora
+--   da ordem das FKs (auditoria antes de perfis antes de auth.users) recusam (LD004).
 --   PRE-REQUISITO: todas as migrations aplicadas (db push), inclusive 20261127120000 (km_percorrido) e
 --   20261128120000/120100/120200 (telefone). Sem elas o script recusa (LD004).
 --
@@ -120,8 +128,12 @@ declare
                               'sempre', 'sempre', 'sempre', 'contas', 'contas', 'contas', 'contas',
                               'auditoria', 'contas', 'contas'];
   v_mantidas  text[] := array['veiculos', 'configuracoes', 'ia_configuracoes', 'saudacoes'];
-  v_n         constant int := 18;  -- tamanho dos arrays paralelos acima
-  i_perfis    constant int := 17;  -- posicao de perfis (checagem LD009 antes do DELETE dela)
+  -- Posicoes CALCULADAS no inicio (array_position), nunca escritas a mao.
+  v_n         int;                 -- tamanho dos arrays paralelos acima
+  i_perfis    int;                 -- posicao de perfis (checagem LD009 antes do DELETE dela)
+  i_aud       int;                 -- posicao de auditoria
+  i_users     int;                 -- posicao de auth.users
+  v_resumo    jsonb := '[]';       -- linhas do resumo final (montado aqui, so expandido la embaixo)
 
   v_ativa     boolean[] := '{}';   -- entra no modo escolhido?
   v_rel_oids  oid[] := '{}';
@@ -191,6 +203,25 @@ begin
   end if;
 
   -- ---- 2. Estrutura esperada -------------------------------------------------------------
+  -- Listas do proprio script: mesmo tamanho, sem repeticao, auth so em auth.users e na ordem das FKs.
+  -- Um indice que fique para tras daria resultado errado e silencioso: recusa antes de tudo.
+  v_n      := cardinality(v_tabelas);
+  i_perfis := array_position(v_tabelas, 'perfis');
+  i_aud    := array_position(v_tabelas, 'auditoria');
+  i_users  := array_position(v_tabelas, 'users');
+  if v_n < 3 or cardinality(v_esquemas) <> v_n or cardinality(v_gatilhos) <> v_n
+     or cardinality(v_filtros) <> v_n or cardinality(v_grupos) <> v_n
+     or (select count(distinct x) from unnest(v_tabelas) x) <> v_n
+     or i_perfis is null or i_aud is null or i_users is null
+     or v_esquemas[i_perfis] <> 'public' or v_esquemas[i_aud] <> 'public' or v_esquemas[i_users] <> 'auth'
+     or cardinality(array_positions(v_esquemas, 'public')) <> v_n - 1
+     or v_grupos[i_aud] <> 'auditoria' or v_grupos[i_perfis] <> 'contas' or v_grupos[i_users] <> 'contas'
+     or exists (select 1 from unnest(v_grupos) x where x not in ('sempre', 'auditoria', 'contas'))
+     or not (i_aud < i_perfis and i_perfis < i_users) then
+    raise exception 'ESTRUTURA INESPERADA: as listas paralelas do script (v_esquemas, v_tabelas, v_gatilhos, v_filtros, v_grupos) estao inconsistentes ou fora da ordem das FKs (auditoria antes de perfis antes de auth.users). Corrija o script. Nada foi apagado.'
+      using errcode = 'LD004';
+  end if;
+
   -- auth.users e sempre contada (relatorio dos dois modos): sem acesso ao schema auth, to_regclass
   -- falharia com erro generico; recusa antes com mensagem clara.
   if not exists (select 1 from pg_namespace where nspname = 'auth') then
@@ -219,13 +250,29 @@ begin
     end if;
   end loop;
 
-  -- Toda tabela de public precisa estar classificada (apagar/manter). Tabela nova => decidir antes.
-  select string_agg(c.relname, ', ' order by c.relname) into v_texto
+  -- Toda tabela (e materialized view) de public precisa estar classificada (apagar/manter). Tabela
+  -- nova => decidir antes. auth.users sai pelo esquema (v_esquemas), nao por posicao na lista.
+  select string_agg(c.relname || case when c.relkind = 'm' then ' (materialized view)' else '' end, ', '
+                    order by c.relname) into v_texto
     from pg_class c join pg_namespace s on s.oid = c.relnamespace
-   where s.nspname = 'public' and c.relkind in ('r', 'p') and not c.relispartition
-     and c.relname <> all (v_tabelas[1:v_n - 1] || v_mantidas);
+   where s.nspname = 'public' and c.relkind in ('r', 'p', 'm') and not c.relispartition
+     and (c.relkind = 'm'
+          or c.relname <> all (array(select v_tabelas[g] from generate_series(1, v_n) g
+                                      where v_esquemas[g] = 'public') || v_mantidas));
   if v_texto is not null then
     raise exception 'ESTRUTURA INESPERADA: tabela(s) de public nao classificada(s) nesta limpeza (%). Atualize o script antes. Nada foi apagado.', v_texto
+      using errcode = 'LD004';
+  end if;
+
+  -- Schemas proprios do projeto fora de public (bi: views do Looker; privado: funcoes) nao podem ter
+  -- tabela nem materialized view: seria copia dos dados de teste que esta limpeza nao apagaria.
+  select string_agg(s.nspname || '.' || c.relname
+                    || case when c.relkind = 'm' then ' (materialized view)' else ' (tabela)' end, ', '
+                    order by s.nspname, c.relname) into v_texto
+    from pg_class c join pg_namespace s on s.oid = c.relnamespace
+   where s.nspname in ('bi', 'privado') and c.relkind in ('r', 'p', 'm');
+  if v_texto is not null then
+    raise exception 'ESTRUTURA INESPERADA: ha tabela(s)/materialized view(s) fora de public nao classificada(s) nesta limpeza (%). Atualize o script antes. Nada foi apagado.', v_texto
       using errcode = 'LD004';
   end if;
 
@@ -364,7 +411,7 @@ begin
     execute format('select count(*) from public.%I', v_texto) into n;
     v_man_antes := v_man_antes || n;
   end loop;
-  v_aud_antes := v_antes[16];
+  v_aud_antes := v_antes[i_aud];
 
   -- Arquivos por bucket (so leitura; o SQL nao os apaga; so nome do bucket e contagem).
   begin
@@ -521,7 +568,7 @@ begin
     v_rel := v_rel || v_mantidas[i] || '=' || v_man_antes[i] || case when i < array_length(v_mantidas, 1) then ', ' else '' end;
   end loop;
   v_rel := v_rel || E'\nCONTAS: ' || cardinality(v_admins) || ' admin(s) ativo(s) ficam sempre. Com v_manter_usuarios = false seriam apagadas '
-                 || v_alvo[v_n] || ' conta(s) do Auth (auth.users) e ' || v_alvo[i_perfis] || ' perfil(is); com true, nenhuma.'
+                 || v_alvo[i_users] || ' conta(s) do Auth (auth.users) e ' || v_alvo[i_perfis] || ' perfil(is); com true, nenhuma.'
                  || E'\nAuditoria depois da limpeza: '
                  || case when v_apagar_auditoria then '1 linha (o registro da limpeza)'
                          else (v_aud_antes + 1)::text || ' linhas (as ' || v_aud_antes || ' de antes + o registro da limpeza)' end
@@ -541,41 +588,50 @@ begin
       using errcode = 'LD001';
   end if;
 
-  -- Guarda as contagens apagadas para a consulta final (o Studio pode nao exibir NOTICE).
+  -- ---- 10. Resumo final montado AQUI (a consulta la embaixo so o expande; nao e lista paralela) -
+  -- Ordem = ordem do DELETE; depois as mantidas. Linhas = contagem atual, refeita agora.
+  v_resumo := jsonb_build_array(jsonb_build_object(
+    'o', 0, 'tabela', 'MODO', 'linhas', 0,
+    'situacao', case when v_manter_usuarios then 'mantem usuarios (v_manter_usuarios = true)'
+                     else 'so admins ativos (v_manter_usuarios = false)' end
+                || '; auditoria ' || case when v_apagar_auditoria then 'apagada' else 'preservada' end));
+  for i in 1 .. v_n loop
+    execute format('select count(*) from %I.%I', v_esquemas[i], v_tabelas[i]) into n;
+    v_resumo := v_resumo || jsonb_build_array(jsonb_build_object(
+      'o', i, 'tabela', v_nome[i], 'linhas', n,
+      'situacao', case when v_grupos[i] = 'sempre' then 'apagada'
+                       when v_grupos[i] = 'auditoria' then 'apagada se v_apagar_auditoria = true (resta o registro da limpeza)'
+                       when v_filtros[i] = '' then 'contas: todos apagados se v_manter_usuarios = false'
+                       when v_tabelas[i] in ('perfis', 'users') then 'contas: so admins ativos ficam se v_manter_usuarios = false'
+                       else 'contas: so as de admin ativo ficam se v_manter_usuarios = false' end));
+  end loop;
+  for i in 1 .. array_length(v_mantidas, 1) loop
+    execute format('select count(*) from public.%I', v_mantidas[i]) into n;
+    v_resumo := v_resumo || jsonb_build_array(jsonb_build_object(
+      'o', v_n + i, 'tabela', v_mantidas[i], 'linhas', n, 'situacao', 'mantida'));
+  end loop;
+
+  -- Guarda as contagens apagadas e o resumo para a consulta final (o Studio pode nao exibir NOTICE).
   perform set_config('sisveiculos.apagadas', v_json::text, true);
+  perform set_config('sisveiculos.resumo', v_resumo::text, true);
   raise notice E'LIMPEZA CONCLUIDA.\n%', v_rel;
 end
 $limpeza$;
 
--- Resumo FINAL (so aparece se o bloco acima terminou sem erro). Mostra as linhas que restaram e,
+-- Resumo FINAL (so aparece se o bloco acima terminou sem erro). Mostra o MODO, as linhas que restaram e,
 -- em apagadas_agora, quantas foram apagadas nesta execucao (vazio = nao entrou no modo). COPIE/FOTOGRAFE.
-select r.tabela, r.linhas, a.j ->> r.tabela as apagadas_agora, r.situacao
+-- As linhas vem do JSON montado no fim do bloco (sisveiculos.resumo, na ordem do DELETE): nao ha lista
+-- de tabelas a manter em sincronia aqui. auth.users e o lacre sao contados/lidos de novo direto.
+select r.tabela,
+       case when r.tabela = 'auth.users' then (select count(*) from auth.users) else r.linhas end as linhas,
+       a.j ->> r.tabela as apagadas_agora, r.situacao
 from (
-  select 1 as o, 'checklist_fotos' as tabela, count(*) as linhas, 'apagada' as situacao from public.checklist_fotos
-  union all select 2, 'checklists', count(*), 'apagada' from public.checklists
-  union all select 3, 'notificacoes', count(*), 'apagada' from public.notificacoes
-  union all select 4, 'localizacoes_viagem', count(*), 'apagada' from public.localizacoes_viagem
-  union all select 5, 'requisicoes_arquivadas', count(*), 'apagada' from public.requisicoes_arquivadas
-  union all select 6, 'requisicoes', count(*), 'apagada' from public.requisicoes
-  union all select 7, 'acessos_login', count(*), 'apagada' from public.acessos_login
-  union all select 8, 'envios_email', count(*), 'apagada' from public.envios_email
-  union all select 9, 'ia_uso', count(*), 'apagada' from public.ia_uso
-  union all select 10, 'desafios_webauthn', count(*), 'apagada' from public.desafios_webauthn
-  union all select 11, 'reautenticacoes_webauthn', count(*), 'apagada' from public.reautenticacoes_webauthn
-  union all select 12, 'auditoria', count(*), 'apagada se v_apagar_auditoria = true (resta o registro da limpeza)' from public.auditoria
-  union all select 13, 'convites', count(*), 'contas: todos apagados se v_manter_usuarios = false' from public.convites
-  union all select 14, 'perfil_fotos', count(*), 'contas: so as de admin ativo ficam se v_manter_usuarios = false' from public.perfil_fotos
-  union all select 15, 'push_inscricoes', count(*), 'contas: so as de admin ativo ficam se v_manter_usuarios = false' from public.push_inscricoes
-  union all select 16, 'credenciais_webauthn', count(*), 'contas: so as de admin ativo ficam se v_manter_usuarios = false' from public.credenciais_webauthn
-  union all select 17, 'perfis', count(*), 'contas: so admins ativos ficam se v_manter_usuarios = false' from public.perfis
-  union all select 18, 'auth.users', count(*), 'contas: so admins ativos ficam se v_manter_usuarios = false' from auth.users
-  union all select 19, 'veiculos', count(*), 'mantida' from public.veiculos
-  union all select 20, 'configuracoes', count(*), 'mantida' from public.configuracoes
-  union all select 21, 'ia_configuracoes', count(*), 'mantida' from public.ia_configuracoes
-  union all select 22, 'saudacoes', count(*), 'mantida' from public.saudacoes
-  union all select 23, 'LACRE do banco', 0, coalesce(nullif(shobj_description(
+  select x.o, x.tabela, x.linhas, x.situacao
+    from jsonb_to_recordset(coalesce(nullif(current_setting('sisveiculos.resumo', true), '')::jsonb, '[]'))
+         as x(o int, tabela text, linhas bigint, situacao text)
+  union all select 1000, 'LACRE do banco', 0, coalesce(nullif(shobj_description(
       (select oid from pg_database where datname = current_database()), 'pg_database'), ''), '(sem lacre)')
-  union all select 24, 'Comentario anterior (so se lacrou agora)', 0,
+  union all select 1001, 'Comentario anterior (so se lacrou agora)', 0,
       coalesce(nullif(current_setting('sisveiculos.comentario_anterior', true), ''), '-')
 ) r
 cross join (select nullif(current_setting('sisveiculos.apagadas', true), '')::jsonb as j) a

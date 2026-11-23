@@ -9,6 +9,8 @@ nao sao admin ativo (perfis + auth.users) e todos os convites. veiculos, configu
 saudacoes ficam. Exige TODAS as migrations (inclusive 20261127120000 e 20261128120000/120100/120200).
 Os outros testes criam os proprios dados com ids unicos e nao dependem de dados antigos.
 Alguns testes trocam o comentario do banco (lacre) e o restauram no fim. Sem paralelismo.
+Os testes `test_estatico_*` so leem o texto do script (consistencia das listas, sem banco) e rodam
+sempre, mesmo sem TEST_DATABASE_URL.
 
     pytest supabase/tests/test_ops_limpeza.py -m db_local -p no:xdist
 """
@@ -31,10 +33,16 @@ from psycopg.types.json import Jsonb  # noqa: E402
 
 import dbhelpers as h  # noqa: E402
 
-pytestmark = [
-    pytest.mark.db_local,
-    pytest.mark.skipif(not h.DSN, reason="banco de teste nao liberado (ver aviso de dbhelpers)"),
-]
+pytestmark = [pytest.mark.db_local]
+
+_ESTATICO = "test_estatico_"  # prefixo dos testes que nao usam banco
+
+
+@pytest.fixture(autouse=True)
+def _exige_banco(request: pytest.FixtureRequest) -> None:
+    """Sem banco descartavel liberado, pula tudo menos os testes estaticos (so leem o script)."""
+    if not h.DSN and not request.node.name.startswith(_ESTATICO):
+        pytest.skip("banco de teste nao liberado (ver aviso de dbhelpers)")
 
 _OPS = Path(__file__).resolve().parents[1] / "ops"
 SCRIPT = (_OPS / "limpar_dados_de_teste.sql").read_text(encoding="utf-8")
@@ -86,14 +94,10 @@ GATILHOS_DESLIGADOS = {
     "auditoria": "trg_auditoria_append_only",
     "perfis": "trg_perfis_sem_delete",
 }
-# Gatilhos que NUNCA podem ser tocados pela limpeza (TRUNCATE segue bloqueado).
-GATILHOS_TRUNCATE = (
-    ("notificacoes", "trg_notificacoes_sem_truncate"),
-    ("localizacoes_viagem", "trg_localizacoes_viagem_sem_truncate"),
-    ("auditoria", "trg_auditoria_sem_truncate"),
-    ("perfis", "trg_perfis_sem_truncate"),
-    ("push_inscricoes", "trg_push_inscricoes_sem_truncate"),
-    ("credenciais_webauthn", "trg_credenciais_webauthn_sem_truncate"),
+# Gatilhos de push de 20261206/20261207 (INSERT/UPDATE): nunca tocados, seguem 'A'.
+GATILHOS_PUSH_LOGOUT = (
+    ("push_inscricoes", "trg_push_inscricoes_logout"),
+    ("perfis", "trg_perfis_limpa_marca_push_logout"),
 )
 LIGADOS = ("A", "O")  # ENABLE ALWAYS ou ENABLE padrao (envios_email/ia_uso nasceram em 'O')
 ANCORA = "-- >>> RELIGAR"
@@ -102,6 +106,36 @@ P256 = "B" * 87
 AUTH = "a" * 22
 CHAVE = "pQECAyYgASFYIK" + "A" * 60
 _UUID_OU_EMAIL = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}|@")
+
+
+# Trechos exatos do script trocados para quebrar as listas paralelas (M2: deve recusar LD004).
+LISTAS_QUEBRADAS = [
+    # v_gatilhos com uma entrada a menos (tamanhos diferentes)
+    (
+        "'trg_auditoria_append_only', 'trg_perfis_sem_delete', ''];",
+        "'trg_auditoria_append_only', 'trg_perfis_sem_delete'];",
+    ),
+    # perfis antes de auditoria (fora da ordem das FKs)
+    ("'auditoria', 'perfis', 'users'];", "'perfis', 'auditoria', 'users'];"),
+    # auth.users marcada como public
+    ("'public', 'auth'];", "'public', 'public'];"),
+    # tabela repetida
+    ("'convites', 'perfil_fotos',", "'convites', 'convites',"),
+]
+
+
+# --- leitura estatica do script (sem banco) ------------------------------------------------------
+def _array_do_script(nome: str, texto: str = SCRIPT) -> list[str]:
+    """Elementos do array `nome text[] := array[...]` declarado no script (literais entre aspas)."""
+    m = re.search(rf"\b{nome}\s+text\[\]\s*:=\s*array\[(.*?)\];", texto, re.DOTALL)
+    assert m, nome
+    return re.findall(r"'([^']*)'", m.group(1))
+
+
+def _ordem_do_delete() -> list[str]:
+    """Nomes exibidos (auth.users qualificado), na ordem do DELETE do script."""
+    esquemas, tabelas = _array_do_script("v_esquemas"), _array_do_script("v_tabelas")
+    return [t if e == "public" else f"{e}.{t}" for e, t in zip(esquemas, tabelas, strict=True)]
 
 
 # --- runner do script --------------------------------------------------------------------------
@@ -236,6 +270,36 @@ def snapshot_gatilhos() -> list[tuple]:
         ).fetchall()
 
 
+def gatilhos_truncate() -> list[tuple[str, str]]:
+    """TODOS os trg_*_sem_truncate de public (por consulta, nao lista fixa): nunca tocados pela limpeza."""
+    with h.conectar() as c:
+        linhas = c.execute(
+            "select c.relname, t.tgname from pg_trigger t join pg_class c on c.oid = t.tgrelid "
+            "join pg_namespace n on n.oid = c.relnamespace "
+            "where n.nspname = 'public' and t.tgname like 'trg\\_%\\_sem\\_truncate' order by 1, 2"
+        ).fetchall()
+    assert len(linhas) >= 6  # ao menos os que ja existiam quando a lista era fixa
+    return [(r[0], r[1]) for r in linhas]
+
+
+def _estado_gatilho(tabela: str, gatilho: str) -> str:
+    with h.conectar() as c:
+        row = c.execute(
+            "select t.tgenabled::text from pg_trigger t where t.tgrelid = %s::regclass and t.tgname = %s",
+            ("public." + tabela, gatilho),
+        ).fetchone()
+    assert row is not None, gatilho
+    return str(row[0])
+
+
+def _restaurar_gatilho(tabela: str, gatilho: str, estado: str) -> None:
+    """Religa no MESMO modo de antes ('A' = enable always, 'O' = enable padrao)."""
+    assert estado in LIGADOS, (gatilho, estado)
+    cmd = "alter table {} enable always trigger {}" if estado == "A" else "alter table {} enable trigger {}"
+    with h.conectar() as c:
+        c.execute(sql.SQL(cmd).format(_ident(tabela), sql.Identifier(gatilho)))
+
+
 def _banco() -> str:
     with h.conectar() as c:
         return str(c.execute("select current_database()").fetchone()[0])  # type: ignore[index]
@@ -311,13 +375,18 @@ def _foto(uid: uuid.UUID) -> None:
         c.execute("select public.trocar_foto_perfil(%s, %s, 'image/png', 1000)", (uid, uuid.uuid4()))
 
 
-def _push(uid: uuid.UUID) -> None:
+def _push(uid: uuid.UUID) -> str:
     """Cria uma inscricao de push (regex corrigido em 20261130120000; erro aqui e regressao)."""
+    endpoint = f"https://fcm.googleapis.com/fcm/send/{uuid.uuid4().hex}"
     with h.conectar() as c:
-        c.execute(
-            "select public.registrar_inscricao_push(%s, %s, %s, %s)",
-            (uid, f"https://fcm.googleapis.com/fcm/send/{uuid.uuid4().hex}", P256, AUTH),
-        )
+        c.execute("select public.registrar_inscricao_push(%s, %s, %s, %s)", (uid, endpoint, P256, AUTH))
+    return endpoint
+
+
+def _push_revogada_por_logout(uid: uuid.UUID) -> None:
+    """Inscricao revogada pelo logout (20261206: revogada_por_logout = true)."""
+    with h.conectar() as c:
+        c.execute("select public.revogar_inscricao_push_logout(%s, %s)", (uid, _push(uid)))
 
 
 def _passkey(uid: uuid.UUID) -> None:
@@ -409,8 +478,9 @@ def popular() -> Mundo:
     """Dados ficticios completos em TODAS as tabelas apagaveis: usuarios, veiculo, requisicoes em varios
     estados (uma arquivada), checklists com fotos, fotos de perfil (uma removida), acessos de login,
     convite, auditoria, notificacoes (nascem por gatilho), localizacao de motorista, envio de e-mail, uso
-    de IA, push, passkey, desafio e reautenticacao WebAuthn, e uma conta do Auth sem perfil. O admin tambem
-    tem foto, push e passkey (devem ficar no modo "so admins"). Tudo RECENTE, abaixo dos pisos de expurgo."""
+    de IA, push (uma revogada pelo logout), passkey, desafio e reautenticacao WebAuthn, e uma conta do Auth
+    sem perfil. O admin tambem tem foto, push e passkey (devem ficar no modo "so admins"). Tudo RECENTE,
+    abaixo dos pisos de expurgo."""
     admin = h.criar_usuario("admin-lmp", "admin")
     aut = h.criar_usuario("aut-lmp", "autorizador")
     sol = h.criar_usuario("sol-lmp")
@@ -455,6 +525,7 @@ def popular() -> Mundo:
     for u in (sol, admin):
         _push(u)
         _passkey(u)
+    _push_revogada_por_logout(sol)
     _webauthn_transitorio(sol)
     orfao = h.criar_auth(h.email_unico())
     return Mundo(admin, aut, sol, veic, ocupada, orfao)
@@ -578,9 +649,13 @@ def test_execucao_padrao_apaga_operacional_e_auditoria_e_mantem_contas() -> None
     estados = {(rel, nome): est for rel, nome, est in snapshot_gatilhos()}
     for tabela, gatilho in GATILHOS_DESLIGADOS.items():
         assert estados[(tabela, gatilho)] in LIGADOS, gatilho
-    for tabela, gatilho in GATILHOS_TRUNCATE:
+    for tabela, gatilho in gatilhos_truncate():
         assert estados[(tabela, gatilho)] in LIGADOS, gatilho
-    # resumo final visivel (segunda consulta)
+    # resumo final visivel (segunda consulta): MODO primeiro, depois a ordem do DELETE e as mantidas
+    assert r.tabela_final[0][0] == "MODO"
+    assert r.tabela_final[0][3] == "mantem usuarios (v_manter_usuarios = true); auditoria apagada"
+    ordem = [linha[0] for linha in r.tabela_final]
+    assert ordem[1:] == [*_ordem_do_delete(), *MANTIDAS, "LACRE do banco", "Comentario anterior (so se lacrou agora)"]
     final = {linha[0]: linha[1] for linha in r.tabela_final}
     apagadas = {linha[0]: linha[2] for linha in r.tabela_final}
     for t in SEMPRE:
@@ -674,9 +749,24 @@ def test_execucao_so_admins_apaga_contas_e_mantem_admins_ativos() -> None:
     do_admin = {t: antes[t] - _nao_admin(t, "usuario_id", ids) for t in POR_USUARIO}
     for t in POR_USUARIO:  # o admin tem foto, push e passkey
         assert do_admin[t] > 0, t
+    with h.conectar() as c:
+        revogadas = c.execute(
+            "select count(*) from public.push_inscricoes where revogada_por_logout and usuario_id = %s",
+            (m.solicitante,),
+        ).fetchone()[0]  # type: ignore[index]
+    assert revogadas == 1
     gat = snapshot_gatilhos()
     r = rodar(executar=True, manter_usuarios=False)
     assert r.ok, r.mensagem
+    assert r.tabela_final[0][:1] == ("MODO",) and r.tabela_final[0][3].startswith("so admins ativos")
+    estados = {(rel, nome): est for rel, nome, est in snapshot_gatilhos()}
+    for tabela, gatilho in GATILHOS_PUSH_LOGOUT:  # INSERT/UPDATE: nunca tocados
+        assert estados[(tabela, gatilho)] == "A", gatilho
+    with h.conectar() as c:
+        assert c.execute(
+            "select count(*) from public.push_inscricoes where revogada_por_logout and usuario_id = %s",
+            (m.solicitante,),
+        ).fetchone()[0] == 0  # type: ignore[index]
     depois = contagens()
     for t in SEMPRE:
         assert depois[t] == 0, t
@@ -736,6 +826,44 @@ def test_so_admins_com_auditoria_preservada_recusa_ld009_sem_apagar() -> None:
         assert not r.ok and r.sqlstate == "LD009", r.mensagem
         assert "auditoria.ator_id=" in r.mensagem and not _UUID_OU_EMAIL.search(r.mensagem)
     assert contagens() == antes and snapshot_gatilhos() == gat
+
+
+def _apontar_para(caso: str, m: Mundo, outro: uuid.UUID) -> None:
+    """Faz uma linha que FICA no modo "so admins" apontar para `outro` (admin ativo agora)."""
+    with h.conectar() as c:
+        if caso == "saudacoes.criado_por":
+            c.execute(
+                "insert into public.saudacoes (ocasiao, texto, origem, criado_por) values ('manha', %s, 'manual', %s)",
+                (f"Bom dia {uuid.uuid4().hex[:8]}", outro),
+            )
+        elif caso == "perfil_fotos.criada_por":  # admin de teste troca a foto de um admin que fica
+            c.execute(
+                "select public.trocar_foto_perfil_por(%s, %s, %s, 'image/png', 1000)", (m.admin, outro, uuid.uuid4())
+            )
+        else:
+            raise AssertionError(caso)
+
+
+@pytest.mark.parametrize("caso", ["saudacoes.criado_por", "perfil_fotos.criada_por"])
+def test_so_admins_linha_mantida_aponta_para_conta_a_apagar_recusa_ld009(caso: str) -> None:
+    """LD009 fora da auditoria (auditoria apagada): FK de saudacoes/perfil_fotos. Um admin de teste mexe
+    na linha e depois e desativado. (*.alterado_por nao entram: sao colunas de transporte, nunca persistem.)"""
+    m = popular()
+    outro = h.criar_usuario("admin-tmp-lmp", "admin", por=m.admin)
+    _apontar_para(caso, m, outro)
+    h.alterar_perfil(outro, m.admin, ativo=False)
+    try:
+        antes, gat = contagens(), snapshot_gatilhos()
+        for executar in (False, True):
+            r = rodar(executar=executar, manter_usuarios=False)
+            assert not r.ok and r.sqlstate == "LD009", r.mensagem
+            assert f"{caso}=1" in r.mensagem and not _UUID_OU_EMAIL.search(r.mensagem)
+        assert contagens() == antes and snapshot_gatilhos() == gat
+        # no modo padrao (mantem usuarios) ninguem e apagado: nao ha o que recusar
+        assert rodar().sqlstate == "LD001"
+    finally:
+        # Remedio documentado: reativar a conta citada.
+        h.alterar_perfil(outro, m.admin, ativo=True)
 
 
 def test_sem_admin_ativo_recusa_ld008() -> None:
@@ -824,6 +952,51 @@ def test_tabela_desconhecida_em_public_aborta() -> None:
             c.execute("drop table public.zz_nova")
 
 
+@pytest.mark.parametrize(
+    ("ddl", "nome", "drop"),
+    [
+        ("create materialized view public.zz_mv as select 1 as x", "zz_mv", "drop materialized view public.zz_mv"),
+        ("create table bi.zz_copia (id int)", "bi.zz_copia", "drop table bi.zz_copia"),
+        ("create materialized view bi.zz_mv as select 1 as x", "bi.zz_mv", "drop materialized view bi.zz_mv"),
+        ("create table privado.zz_copia (id int)", "privado.zz_copia", "drop table privado.zz_copia"),
+    ],
+)
+def test_relacao_com_dados_fora_de_public_ou_matview_aborta(ddl: str, nome: str, drop: str) -> None:
+    """M1: copia dos dados de teste em matview de public ou tabela/matview de bi/privado => LD004."""
+    popular()
+    antes, gat = contagens(), snapshot_gatilhos()
+    with h.conectar() as c:
+        criou_bi = c.execute("select to_regnamespace('bi') is null").fetchone()[0]  # type: ignore[index]
+        c.execute("create schema if not exists bi")
+        c.execute(ddl)
+    try:
+        for kw in ({}, {"executar": True}, {"executar": True, "manter_usuarios": False}):
+            r = rodar(**kw)  # type: ignore[arg-type]
+            assert not r.ok and r.sqlstate == "LD004" and nome in r.mensagem, r.mensagem
+        assert contagens() == antes and snapshot_gatilhos() == gat
+    finally:
+        with h.conectar() as c:
+            c.execute(drop)
+            if criou_bi:
+                c.execute("drop schema bi")
+
+
+@pytest.mark.parametrize(
+    ("trecho", "troca"),
+    LISTAS_QUEBRADAS,
+)
+def test_listas_paralelas_inconsistentes_abortam_ld004(trecho: str, troca: str) -> None:
+    """M2: indice que fique para tras recusa antes de qualquer coisa (nada de resultado silencioso)."""
+    assert SCRIPT.count(trecho) == 1, trecho
+    quebrado = SCRIPT.replace(trecho, troca)
+    popular()
+    antes, gat = contagens(), snapshot_gatilhos()
+    for kw in ({}, {"executar": True}, {"executar": True, "manter_usuarios": False}):
+        r = rodar(script=quebrado, confere=None, **kw)  # type: ignore[arg-type]
+        assert not r.ok and r.sqlstate == "LD004" and "listas paralelas" in r.mensagem, r.mensagem
+    assert contagens() == antes and snapshot_gatilhos() == gat
+
+
 def test_tabela_mantida_dependente_das_apagadas_aborta() -> None:
     popular()
     antes = contagens()
@@ -849,6 +1022,7 @@ def test_tabela_mantida_dependente_das_apagadas_aborta() -> None:
 def test_gatilho_desligado_aborta(tabela: str, gatilho: str, manter: bool) -> None:
     popular()
     antes = contagens()
+    original = _estado_gatilho(tabela, gatilho)  # restaura igual (nao forca 'A')
     with h.conectar() as c:
         c.execute(sql.SQL("alter table {} disable trigger {}").format(_ident(tabela), sql.Identifier(gatilho)))
     try:
@@ -856,13 +1030,14 @@ def test_gatilho_desligado_aborta(tabela: str, gatilho: str, manter: bool) -> No
         assert not r.ok and r.sqlstate == "LD004" and gatilho in r.mensagem
         assert contagens() == antes
     finally:
-        with h.conectar() as c:
-            c.execute(sql.SQL("alter table {} enable always trigger {}").format(_ident(tabela), sql.Identifier(gatilho)))
+        _restaurar_gatilho(tabela, gatilho, original)
+    assert _estado_gatilho(tabela, gatilho) == original
 
 
 def test_gatilho_de_conta_desligado_nao_importa_no_modo_que_mantem_usuarios() -> None:
     """No modo padrao perfis nao entra: o gatilho dela nem e conferido nem tocado."""
     popular()
+    original = _estado_gatilho("perfis", "trg_perfis_sem_delete")
     with h.conectar() as c:
         c.execute("alter table public.perfis disable trigger trg_perfis_sem_delete")
     try:
@@ -870,8 +1045,7 @@ def test_gatilho_de_conta_desligado_nao_importa_no_modo_que_mantem_usuarios() ->
         assert rodar(executar=True).ok
         assert snapshot_gatilhos() == gat
     finally:
-        with h.conectar() as c:
-            c.execute("alter table public.perfis enable always trigger trg_perfis_sem_delete")
+        _restaurar_gatilho("perfis", "trg_perfis_sem_delete", original)
 
 
 # --- (h) lacre ----------------------------------------------------------------------------------
@@ -1167,3 +1341,121 @@ def test_lacrar_producao_parametro_nulo_recusa(marcador: None, parametro: str) -
     t2 = _param(_param(LACRAR, "v_confirmacao", "text", "NULL"), "v_ref_esperado", "text", "NULL")
     r2 = _rodar_texto(t2)
     assert r2.sqlstate == "LD003" and _comentario() in (None, "")
+
+
+# --- BI (views do Looker) continuam validas depois da limpeza ------------------------------------
+def test_views_bi_validas_e_looker_so_le_depois_da_limpeza() -> None:
+    """Nada no script toca bi.*; protege contra mudanca futura que invalide as views ou o acesso."""
+    with h.conectar() as c:
+        views = [
+            v
+            for v in ("bi.vw_viagens", "bi.vw_requisicoes")
+            if c.execute("select to_regclass(%s) is not null", (v,)).fetchone()[0]  # type: ignore[index]
+        ]
+        tem_looker = c.execute("select exists (select 1 from pg_roles where rolname = 'looker_reader')").fetchone()[0]  # type: ignore[index]
+    if not views:
+        pytest.skip("migrations de BI nao aplicadas neste banco")
+    popular()
+    assert rodar(executar=True).ok
+    with h.conectar() as c:
+        for v in views:
+            assert c.execute(sql.SQL("select count(*) from {}").format(_ident(v))).fetchone()[0] == 0, v  # type: ignore[index]
+            if tem_looker:
+                for priv, esperado in (("select", True), ("insert", False), ("update", False), ("delete", False)):
+                    tem = c.execute("select has_table_privilege('looker_reader', %s, %s)", (v, priv)).fetchone()[0]  # type: ignore[index]
+                    assert tem is esperado, (v, priv)
+
+
+# --- consistencia estatica do script (sem banco; M2/M5) -----------------------------------------
+def test_estatico_listas_paralelas_tem_o_mesmo_tamanho_e_a_ordem_das_fks() -> None:
+    esquemas = _array_do_script("v_esquemas")
+    tabelas = _array_do_script("v_tabelas")
+    gatilhos = _array_do_script("v_gatilhos")
+    filtros = _array_do_script("v_filtros")
+    grupos = _array_do_script("v_grupos")
+    n = len(tabelas)
+    assert len(esquemas) == len(gatilhos) == len(filtros) == len(grupos) == n
+    assert len(set(tabelas)) == n
+    assert set(grupos) <= {"sempre", "auditoria", "contas"}
+    assert esquemas.count("auth") == 1 and esquemas[tabelas.index("users")] == "auth"
+    assert tabelas.index("auditoria") < tabelas.index("perfis") < tabelas.index("users")
+    assert grupos[tabelas.index("auditoria")] == "auditoria"
+    # filhas antes das maes (FKs on delete restrict)
+    for filha, mae in (("checklist_fotos", "checklists"), ("checklists", "requisicoes"),
+                       ("notificacoes", "requisicoes"), ("localizacoes_viagem", "requisicoes"),
+                       ("requisicoes_arquivadas", "requisicoes")):
+        assert tabelas.index(filha) < tabelas.index(mae), filha
+    for t in tabelas:
+        if t not in ("perfis", "users"):
+            assert tabelas.index(t) < tabelas.index("perfis"), t
+
+
+def test_estatico_listas_do_teste_batem_com_o_script() -> None:
+    tabelas = _array_do_script("v_tabelas")
+    grupos = _array_do_script("v_grupos")
+    filtros = _array_do_script("v_filtros")
+    gatilhos = _array_do_script("v_gatilhos")
+    nomes = _ordem_do_delete()
+    assert tuple(t for t, g in zip(tabelas, grupos, strict=True) if g == "sempre") == SEMPRE
+    assert {n for n, g in zip(nomes, grupos, strict=True) if g == "contas"} == set(CONTAS)
+    assert tuple(t for t, f in zip(tabelas, filtros, strict=True) if f == "usuario_id") == POR_USUARIO
+    assert tuple(_array_do_script("v_mantidas")) == MANTIDAS
+    assert {t: g for t, g in zip(tabelas, gatilhos, strict=True) if g} == GATILHOS_DESLIGADOS
+    assert set(TODAS) == set(nomes) | set(MANTIDAS)
+
+
+def test_estatico_numero_de_tabelas_do_cabecalho_bate() -> None:
+    m = re.search(r"CLASSIFICACAO DAS (\d+) TABELAS DE public", SCRIPT)
+    assert m
+    esquemas, tabelas = _array_do_script("v_esquemas"), _array_do_script("v_tabelas")
+    publicas = [t for e, t in zip(esquemas, tabelas, strict=True) if e == "public"]
+    assert int(m.group(1)) == len(publicas) + len(_array_do_script("v_mantidas")) == 21
+
+
+def test_estatico_sem_posicoes_fixas_nem_resumo_escrito_a_mao() -> None:
+    corpo = SCRIPT.split("-- ===================== FIM DOS PARAMETROS", 1)[1]
+    assert not re.search(r"\bv_(antes|alvo|apagadas|tabelas|esquemas)\[\d+\]", corpo)
+    assert not re.search(r"constant int\s*:=", corpo)
+    assert "[1:v_n" not in corpo
+    for nome in ("i_perfis", "i_aud", "i_users"):
+        assert re.search(rf"{nome}\s*:=\s*array_position\(v_tabelas,", corpo), nome
+    assert "v_n      := cardinality(v_tabelas);" in corpo
+    final = SCRIPT.rsplit("$limpeza$;", 1)[1]
+    assert "sisveiculos.resumo" in final and "jsonb_to_recordset" in final
+    for t in (*SEMPRE, "auditoria", "convites", *POR_USUARIO, "perfis", *MANTIDAS):
+        assert f"from public.{t}" not in final, t  # nenhuma tabela listada a mao no resumo
+
+
+def test_estatico_resumo_tem_linha_modo_e_cabecalho_fala_das_sequencias() -> None:
+    assert "'o', 0, 'tabela', 'MODO'" in SCRIPT
+    assert "NAO sao reiniciadas DE PROPOSITO" in SCRIPT
+    assert "restart identity" not in SCRIPT.lower().replace("nao acrescente restart identity", "")
+
+
+def test_estatico_codigos_e_frases_preservados() -> None:
+    for codigo in ("LD001", "LD002", "LD003", "LD004", "LD005", "LD006", "LD007", "LD008", "LD009"):
+        assert f"errcode = '{codigo}'" in SCRIPT, codigo
+    assert "v_frase := 'APAGAR DADOS DE TESTE ' || v_ref_esperado" in SCRIPT
+    assert "|| case when v_apagar_auditoria then ' E AUDITORIA' else '' end" in SCRIPT
+    assert "|| case when v_manter_usuarios then '' else ' E USUARIOS' end;" in SCRIPT
+    assert ANCORA in SCRIPT
+
+
+def test_estatico_padroes_do_script() -> None:
+    """Mesmo que test_padroes_do_script_mantem_usuarios_e_apagam_auditoria, mas sem banco."""
+    assert "v_manter_usuarios  boolean := true;" in SCRIPT
+    assert "v_apagar_auditoria boolean := true;" in SCRIPT
+    assert "v_executar         boolean := false;" in SCRIPT
+    assert "v_lacrar           boolean := false;" in SCRIPT
+    assert "v_confere_total    int     := -1;" in SCRIPT
+    assert "v_confirmacao      text    := '';" in SCRIPT
+
+
+@pytest.mark.parametrize(
+    ("trecho", "troca"),
+    LISTAS_QUEBRADAS,
+)
+def test_estatico_trechos_dos_testes_de_listas_existem_uma_vez(trecho: str, troca: str) -> None:
+    """Os testes de banco que quebram as listas (LD004) dependem destes trechos exatos do script."""
+    assert SCRIPT.count(trecho) == 1, trecho
+    assert troca != trecho

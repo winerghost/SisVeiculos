@@ -1,7 +1,8 @@
 """Webhook n8n: `requisicao.motorista_alterado` (M1, opção A1) e bloco `cancelamento` (B1, opção 2).
 
-Aprovados pelo dono em 2026-11-16. Nenhum dos blocos novos leva dado pessoal: o motorista novo
-sai só em `contatos` (exceção já aprovada) e o anterior nunca sai. Allowlist fixa por evento.
+Aprovados pelo dono em 2026-11-16: o motorista novo sai só em `contatos` (exceção já aprovada)
+e o anterior nunca sai. Exceção de 2026-11-27: `cancelamento.motivo` e `negacao.motivo` levam o
+texto livre do motivo (ver test_motivo.py). Allowlist fixa por evento.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from tests.test_notificacoes import (
     req_exemplo,
     webhook,
 )
-from tests.test_requisicoes import acao, criar
+from tests.test_requisicoes import MOTIVO_TESTE, acao, criar
 
 EVENTO = "requisicao.motorista_alterado"
 
@@ -300,10 +301,11 @@ def test_ag046_vira_409_com_mensagem_fixa() -> None:
 
 # ------------------------------------------------------------------ B1: cancelamento
 def test_cancelamento_origem_e_status_anterior(client_n, auth, grav, repo, cen):  # type: ignore[no-untyped-def]
+    m = MOTIVO_TESTE
     casos: list[tuple[Any, bool, dict[str, str]]] = [
-        (cen.sol, False, {"origem": "solicitante", "status_anterior": "solicitada"}),
-        (cen.aut, False, {"origem": "equipe", "status_anterior": "solicitada"}),
-        (cen.aut, True, {"origem": "equipe", "status_anterior": "autorizada"}),
+        (cen.sol, False, {"origem": "solicitante", "status_anterior": "solicitada", "motivo": m}),
+        (cen.aut, False, {"origem": "equipe", "status_anterior": "solicitada", "motivo": m}),
+        (cen.aut, True, {"origem": "equipe", "status_anterior": "autorizada", "motivo": m}),
     ]
     for quem, autorizar, esperado in casos:
         rid = criar(client_n, auth, cen.sol, cen.veiculo).get_json()["id"]
@@ -320,7 +322,11 @@ def test_equipe_cancelando_a_propria_conta_como_solicitante(client_n, auth, grav
     rid = criar(client_n, auth, cen.aut, cen.veiculo).get_json()["id"]
     assert acao(client_n, auth, cen.aut, rid, "cancelar").status_code == 200
     assert grav.blocos[-1] == {
-        "cancelamento": {"origem": "solicitante", "status_anterior": "solicitada"}
+        "cancelamento": {
+            "origem": "solicitante",
+            "status_anterior": "solicitada",
+            "motivo": MOTIVO_TESTE,
+        }
     }
 
 
@@ -330,7 +336,9 @@ def test_demais_eventos_nao_levam_blocos(client_n, auth, grav, cen):  # type: ig
     acao(client_n, auth, cen.aut, rid, "chegada")
     r2 = criar(client_n, auth, cen.sol, cen.veiculo).get_json()["id"]
     acao(client_n, auth, cen.aut, r2, "negar")
-    assert all(b is None for b in grav.blocos)
+    assert grav.eventos[-1] == "requisicao.negada"
+    assert grav.blocos[-1] == {"negacao": {"motivo": MOTIVO_TESTE}}
+    assert all(b is None for b in grav.blocos[:-1])  # criada, autorizada, saída, chegada
 
 
 def test_blocos_nao_aparecem_na_resposta_da_api(client_n, auth, repo, cen):  # type: ignore[no-untyped-def]
@@ -351,14 +359,17 @@ def test_allowlist_descarta_campos_e_blocos_de_outro_evento() -> None:
         "intruso": {"a": 1},
     }
     p = montar_payload("requisicao.cancelada", req_exemplo(), blocos=blocos)
-    assert p["cancelamento"] == {"origem": "equipe", "status_anterior": "autorizada"}
+    # `motivo` ausente no bloco recebido sai null (campo da allowlist sempre presente).
+    esperado = {"origem": "equipe", "status_anterior": "autorizada", "motivo": None}
+    assert p["cancelamento"] == esperado
     assert "motorista_alteracao" not in p and "intruso" not in p and p["versao"] == 1
     p = montar_payload(EVENTO, req_exemplo(), blocos=blocos)
     assert p["motorista_alteracao"] == {"tipo": "trocado", "status": "autorizada"}
     assert "cancelamento" not in p and "intruso" not in p and p["versao"] == 1
+    todos = {"cancelamento", "motorista_alteracao", "negacao", "intruso"}
     for evento in EVENTOS - set(BLOCOS_POR_EVENTO):
         p = montar_payload(evento, req_exemplo(), blocos=blocos)
-        assert not {"cancelamento", "motorista_alteracao", "intruso"} & set(p)
+        assert not todos & set(p)
     assert "cancelamento" not in montar_payload("requisicao.cancelada", req_exemplo())
 
 

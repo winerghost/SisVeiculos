@@ -19,11 +19,15 @@ Garantias:
   ({nome_solicitante, hora_saida, hora_saida_fmt, trajeto}) para o n8n montar a mensagem de
   WhatsApp. Allowlist fixa desses 4 campos (nunca `observacao`); `checklist.registrado` não leva.
   Não altera `versao`. Nunca vai a log nem à resposta da API.
-- Blocos por evento (aprovados em 2026-11-16, sem dado pessoal): `requisicao.cancelada` leva
-  `cancelamento` ({origem: "equipe"|"solicitante", status_anterior}) e
-  `requisicao.motorista_alterado` (designação, troca ou remoção do motorista depois da
-  autorização) leva `motorista_alteracao` ({tipo: "designado"|"trocado"|"removido", status}).
-  Allowlist fixa por evento (`BLOCOS_POR_EVENTO`): bloco ou campo fora dela é descartado.
+- Blocos por evento (aprovados em 2026-11-16): `requisicao.cancelada` leva `cancelamento`
+  ({origem: "equipe"|"solicitante", status_anterior, motivo}) e `requisicao.motorista_alterado`
+  (designação, troca ou remoção do motorista depois da autorização) leva `motorista_alteracao`
+  ({tipo: "designado"|"trocado"|"removido", status}). Motivo (exceção LGPD APROVADA,
+  2026-11-27): o texto livre de `requisicoes.motivo` (até 500 caracteres, pode ter quebra de
+  linha e dado pessoal) vai em `cancelamento.motivo` e no bloco `negacao` ({motivo}) de
+  `requisicao.negada`, sem corte nem reescrita; nulo sai como null. Em nenhum outro evento há
+  bloco de motivo. Allowlist fixa por evento (`BLOCOS_POR_EVENTO`): bloco ou campo fora dela é
+  descartado. Nunca vai a log.
 - Nunca loga URL, token, corpo ou resposta; só o tipo da exceção e o nome do evento.
 - Assinatura: `X-Assinatura: sha256=HMAC(chave, "<timestamp>.<corpo>")` e `X-Timestamp`
   (segundos Unix) para o n8n rejeitar replay. A chave é `N8N_HMAC_SECRET`; se ausente, cai no
@@ -74,9 +78,11 @@ EVENTOS = frozenset(
 _CAMPOS_REQ = ("status", "veiculo_id", "unidade")
 # Allowlist do bloco `resumo` (exceção LGPD aprovada; nunca `observacao`).
 CAMPOS_RESUMO = ("nome_solicitante", "hora_saida", "hora_saida_fmt", "trajeto")
-# Blocos extras permitidos por evento (nenhum identifica pessoa): evento -> bloco -> campos.
+# Blocos extras permitidos por evento: evento -> bloco -> campos. `motivo` é texto livre
+# (exceção LGPD aprovada em 2026-11-27) e só existe nestes dois eventos.
 BLOCOS_POR_EVENTO: dict[str, dict[str, tuple[str, ...]]] = {
-    "requisicao.cancelada": {"cancelamento": ("origem", "status_anterior")},
+    "requisicao.cancelada": {"cancelamento": ("origem", "status_anterior", "motivo")},
+    "requisicao.negada": {"negacao": ("motivo",)},
     "requisicao.motorista_alterado": {"motorista_alteracao": ("tipo", "status")},
 }
 _HOSTS_PROIBIDOS = frozenset({"localhost", "localhost.localdomain", "ip6-localhost"})
@@ -212,7 +218,8 @@ def montar_payload(
     exceção LGPD aprovada) leva id, nome, telefone e e-mail de login de solicitante,
     autorizador e motorista. `resumo` (só eventos `requisicao.*`, exceção aprovada) leva só os
     campos de `CAMPOS_RESUMO`; não altera `versao`. `blocos` só entram pela allowlist
-    `BLOCOS_POR_EVENTO` (bloco e campos fixos por evento); não alteram `versao`.
+    `BLOCOS_POR_EVENTO` (bloco e campos fixos por evento; campo ausente sai null); não alteram
+    `versao`. O motivo (cancelada/negada) é copiado como veio, sem truncar.
 
     `evento_id` (uuid4) é estável por evento; o n8n deduplica por ele."""
     payload: dict[str, Any] = {

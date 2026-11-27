@@ -143,7 +143,8 @@ EVENTO_POR_ACAO = {
 EVENTO_MOTORISTA_ALTERADO = "requisicao.motorista_alterado"
 
 # Ações que exigem `motivo` (coluna `requisicoes.motivo`) -> verbo usado na mensagem de erro.
-# O motivo é texto livre: nunca vai a log nem aos eventos do n8n de negada/cancelada.
+# O motivo é texto livre: nunca vai a log nem a push/notificação interna. No n8n só sai nos
+# blocos `cancelamento.motivo` e `negacao.motivo` (exceção LGPD aprovada em 2026-11-27).
 ACOES_COM_MOTIVO = {"negar": "negar", "cancelar": "cancelar"}
 MAX_MOTIVO = 500
 SEM_TETO = 2**31  # `_texto` sem limite próprio (o teto do motivo tem mensagem específica)
@@ -892,7 +893,7 @@ class ServicoRequisicoes:
         campos = {
             "status": t.destino,
             t.campo_ator: perfil.id,
-            # Negar/cancelar: o motivo vai no MESMO update da transição (nunca em log nem no n8n).
+            # Negar/cancelar: o motivo vai no MESMO update da transição (nunca em log).
             **({} if motivo is None else {"motivo": motivo}),
             **self._km(acao, req, corpo, perfil),
             # Autorizador/admin NÃO coleta localização: latitude/longitude do corpo são ignoradas.
@@ -901,13 +902,32 @@ class ServicoRequisicoes:
         atualizada = self._repo.transicionar(req["id"], req["status"], campos)
         if atualizada is None:  # outra requisição mudou o estado no meio do caminho
             raise TransicaoInvalida("A requisição foi alterada por outra pessoa. Atualize a tela.")
-        blocos = None
-        if acao == "cancelar":
-            # Sem dado pessoal: só quem originou (equipe x o próprio dono) e o estado anterior.
-            origem = "solicitante" if perfil.id == req["usuario_id"] else "equipe"
-            blocos = {"cancelamento": {"origem": origem, "status_anterior": req["status"]}}
+        blocos = self._blocos_webhook(acao, perfil, req, atualizada)
         self._notificar_acao(acao, atualizada, config, blocos)  # após o commit
         return self.apresentar(perfil, atualizada)
+
+    @staticmethod
+    def _blocos_webhook(
+        acao: str, perfil: Perfil, req: Requisicao, atualizada: Requisicao
+    ) -> dict[str, dict[str, Any]] | None:
+        """Blocos por evento do n8n (a allowlist final é `BLOCOS_POR_EVENTO`).
+
+        Cancelar: quem originou (equipe x o próprio dono), o estado anterior e o motivo; negar:
+        o motivo. O motivo sai da linha JÁ GRAVADA (`atualizada`), não do corpo; ausente, null
+        (exceção LGPD aprovada em 2026-11-27). Demais ações: sem bloco."""
+        motivo = atualizada.get("motivo")
+        if acao == "cancelar":
+            origem = "solicitante" if perfil.id == req["usuario_id"] else "equipe"
+            return {
+                "cancelamento": {
+                    "origem": origem,
+                    "status_anterior": req["status"],
+                    "motivo": motivo,
+                }
+            }
+        if acao == "negar":
+            return {"negacao": {"motivo": motivo}}
+        return None
 
     def _notificar_acao(
         self,

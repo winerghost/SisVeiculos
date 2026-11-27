@@ -490,9 +490,12 @@ def test_negada_e_cancelada(client_n, auth, cen, grav, repo):  # type: ignore[no
         "requisicao.criada",
         "requisicao.cancelada",
     ]
-    # LGPD: o motivo (texto livre) não sai nos eventos de negada/cancelada.
+    # A linha da requisição nunca vaza o motivo para o topo do payload: ele só sai pelos blocos
+    # `negacao`/`cancelamento` (exceção LGPD de 2026-11-27, ver test_motivo.py).
     for evento, req in grav.chamadas:
         assert "motivo" not in montar_payload(evento, req)
+    assert grav.blocos[1] == {"negacao": {"motivo": "Motivo de teste."}}
+    assert grav.blocos[3]["cancelamento"]["motivo"] == "Motivo de teste."  # type: ignore[index]
 
 
 def test_transicao_que_falha_nao_notifica(client_n, auth, cen, grav):  # type: ignore[no-untyped-def]

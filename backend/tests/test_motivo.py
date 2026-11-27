@@ -1,28 +1,43 @@
 """Motivo obrigatório ao negar e ao cancelar (coluna `requisicoes.motivo`).
 
 Ordem das checagens: anti-IDOR (404), estado (409) e permissão (403) vêm ANTES do motivo (400).
-O motivo é gravado no MESMO update da transição, devolvido na requisição (`motivo`: string|null)
-e nunca vai aos eventos do n8n de negada/cancelada nem a log. Saída/chegada levam a linha inteira.
+O motivo é gravado no MESMO update da transição e devolvido na requisição (`motivo`: string|null).
+No n8n (exceção LGPD aprovada em 2026-11-27) só sai em `cancelamento.motivo`
+(`requisicao.cancelada`) e `negacao.motivo` (`requisicao.negada`), por allowlist; nenhum outro
+evento tem bloco de motivo (saída/chegada seguem com a linha inteira). Nunca vai a log.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import logging
 import threading
 from dataclasses import replace
 from typing import Any
 
+import httpx
 import pytest
 
 from app.errors import TransicaoInvalida
-from app.notificacoes.n8n import montar_payload
+from app.notificacoes import EVENTOS
+from app.notificacoes.n8n import BLOCOS_POR_EVENTO, montar_payload
 from app.services.requisicoes import MAX_MOTIVO, ServicoRequisicoes
 from tests.test_motorista import viagem_autorizada
-from tests.test_notificacoes import Gravador, Quebrado, montar_app
+from tests.test_notificacoes import (
+    TOKEN,
+    Gravador,
+    Quebrado,
+    esperar,
+    montar_app,
+    req_exemplo,
+    webhook,
+)
 from tests.test_requisicoes import acao, corpo, criar
 
 MOTIVO_SENSIVEL = "motivo-sensivel-que-nao-pode-vazar"
+BLOCO_DO_EVENTO = {"requisicao.negada": "negacao", "requisicao.cancelada": "cancelamento"}
 
 
 @pytest.fixture
@@ -245,28 +260,173 @@ def test_cancelamentos_simultaneos_so_um_grava_o_motivo(repo, c):  # type: ignor
     assert [b for _, a, b in repo.auditoria if a == "solicitada"] == ["cancelada"]
 
 
-# ---------------------------------------------------------------- LGPD: webhook e logs
-@pytest.mark.parametrize(("nome", "evento"), [("negar", "negada"), ("cancelar", "cancelada")])
-def test_webhook_de_negada_e_cancelada_sem_motivo(client_n, auth, c, grav, nome, evento):  # type: ignore[no-untyped-def]
-    rid = criar(client_n, auth, c.sol, c.veiculo).get_json()["id"]
-    r = acao(client_n, auth, quem_age(c, nome), rid, nome, motivo=MOTIVO_SENSIVEL)
-    assert r.status_code == 200 and r.get_json()["motivo"] == MOTIVO_SENSIVEL
-    assert grav.eventos[-1] == f"requisicao.{evento}"
-    i = len(grav.chamadas) - 1
-    _, req = grav.chamadas[i]
-    payload = montar_payload(
-        f"requisicao.{evento}",
+# ---------------------------------------------------------------- webhook n8n (exceção 2026-11-27)
+def _payload(grav: Gravador, i: int) -> dict[str, Any]:
+    """Payload como o N8nWebhook montaria a partir do que o serviço entregou na chamada `i`."""
+    evento, req = grav.chamadas[i]
+    return montar_payload(
+        evento,
         req,
         detalhes=grav.detalhes[i][1],
         contatos=grav.contatos[i],
         resumo=grav.resumos[i],
         blocos=grav.blocos[i],
     )
-    texto = json.dumps(payload, ensure_ascii=False, default=str)
-    assert MOTIVO_SENSIVEL not in texto and '"motivo"' not in texto
+
+
+# 500 caracteres exatos, com quebra de linha, acentos e o marcador sensível no fim.
+MOTIVO_LONGO = "Ação adiada.\n" + "x" * (MAX_MOTIVO - 13 - len(MOTIVO_SENSIVEL)) + MOTIVO_SENSIVEL
+
+
+def test_motivo_longo_tem_o_tamanho_maximo() -> None:
+    assert len(MOTIVO_LONGO) == MAX_MOTIVO and "\n" in MOTIVO_LONGO
+
+
+@pytest.mark.parametrize(("nome", "evento"), [("negar", "negada"), ("cancelar", "cancelada")])
+def test_webhook_leva_o_motivo_inteiro(client_n, auth, repo, c, grav, nome, evento):  # type: ignore[no-untyped-def]
+    rid = criar(client_n, auth, c.sol, c.veiculo).get_json()["id"]
+    r = acao(client_n, auth, quem_age(c, nome), rid, nome, motivo=MOTIVO_LONGO)
+    assert r.status_code == 200 and r.get_json()["motivo"] == MOTIVO_LONGO
+    assert grav.eventos[-1] == f"requisicao.{evento}"
+    i = len(grav.chamadas) - 1
+    p = _payload(grav, i)
+    bloco = BLOCO_DO_EVENTO[f"requisicao.{evento}"]
+    assert p[bloco]["motivo"] == MOTIVO_LONGO  # sem corte, quebra de linha preservada
+    assert "motivo" not in p  # nunca no topo do payload
     assert grav.detalhes[i][1] is None  # negada/cancelada não levam a linha inteira
-    for extra in (grav.contatos[i], grav.resumos[i], grav.blocos[i]):
+    # Só no bloco do evento: contatos e resumo não mudam; o texto aparece uma única vez.
+    for extra in (grav.contatos[i], grav.resumos[i]):
         assert MOTIVO_SENSIVEL not in json.dumps(extra, ensure_ascii=False, default=str)
+    texto = json.dumps(p, ensure_ascii=False, default=str)
+    assert texto.count(MOTIVO_SENSIVEL) == 1
+    # Notificações internas (e o push, que sai delas) não levam o motivo. No banco quem as cria
+    # são regras SQL (fora do backend); aqui a guarda cobre o caminho do Flask.
+    assert MOTIVO_SENSIVEL not in json.dumps(repo.notificacoes, ensure_ascii=False, default=str)
+
+
+def test_negada_leva_so_o_motivo_e_cancelada_mantem_origem(client_n, auth, c, grav):  # type: ignore[no-untyped-def]
+    r1 = criar(client_n, auth, c.sol, c.veiculo).get_json()["id"]
+    acao(client_n, auth, c.aut, r1, "negar", motivo="Sem veículo.")
+    assert grav.blocos[-1] == {"negacao": {"motivo": "Sem veículo."}}
+    r2 = criar(client_n, auth, c.sol, c.veiculo).get_json()["id"]
+    acao(client_n, auth, c.sol, r2, "cancelar", motivo="Viagem adiada.")
+    assert grav.blocos[-1] == {
+        "cancelamento": {
+            "origem": "solicitante",
+            "status_anterior": "solicitada",
+            "motivo": "Viagem adiada.",
+        }
+    }
+
+
+def test_so_negada_e_cancelada_levam_bloco_de_motivo(client_n, auth, repo, c, grav):  # type: ignore[no-untyped-def]
+    # Allowlist: só esses dois eventos declaram o campo `motivo`.
+    com_motivo = {
+        e for e, bl in BLOCOS_POR_EVENTO.items() if any("motivo" in x for x in bl.values())
+    }
+    assert com_motivo == set(BLOCO_DO_EVENTO)
+    # Fluxo real com todos os eventos de requisição; o motivo sensível fica gravado numa
+    # requisição negada e noutra cancelada, e não pode aparecer nos demais eventos.
+    rid = viagem_autorizada(client_n, auth, repo, c)
+    assert acao(client_n, auth, c.aut, rid, "saida").status_code == 200
+    assert acao(client_n, auth, c.aut, rid, "chegada").status_code == 200
+    v2, v3 = repo.novo_veiculo(), repo.novo_veiculo()
+    r2 = criar(client_n, auth, c.sol, v2).get_json()["id"]
+    acao(client_n, auth, c.aut, r2, "negar", motivo=MOTIVO_SENSIVEL)
+    r3 = criar(client_n, auth, c.sol, v3).get_json()["id"]
+    acao(client_n, auth, c.sol, r3, "cancelar", motivo=MOTIVO_SENSIVEL)
+    vistos: set[str] = set()
+    for i, (evento, _) in enumerate(grav.chamadas):
+        vistos.add(evento)
+        p = _payload(grav, i)
+        if evento in BLOCO_DO_EVENTO:
+            assert p[BLOCO_DO_EVENTO[evento]]["motivo"] == MOTIVO_SENSIVEL
+            outro = ({"negacao", "cancelamento"} - {BLOCO_DO_EVENTO[evento]}).pop()
+            assert outro not in p
+            continue
+        assert not {"negacao", "cancelamento"} & set(p), evento
+        assert MOTIVO_SENSIVEL not in json.dumps(p, ensure_ascii=False, default=str), evento
+    assert {"requisicao.saida", "requisicao.chegada", *BLOCO_DO_EVENTO} <= vistos
+
+
+def test_allowlist_dos_blocos_de_motivo() -> None:
+    blocos: dict[str, dict[str, Any]] = {
+        "negacao": {"motivo": "m1", "autorizado_por": "pessoa-2", "observacao": "obs"},
+        "cancelamento": {"origem": "equipe", "status_anterior": "autorizada", "motivo": "m2"},
+        "intruso": {"motivo": "m3"},
+    }
+    p = montar_payload("requisicao.negada", req_exemplo(), blocos=blocos)
+    assert p["negacao"] == {"motivo": "m1"}  # chave extra não passa
+    assert "cancelamento" not in p and "intruso" not in p and "motivo" not in p
+    assert p["versao"] == 1
+    p = montar_payload("requisicao.cancelada", req_exemplo(), blocos=blocos)
+    assert p["cancelamento"]["motivo"] == "m2" and "negacao" not in p and "intruso" not in p
+    for evento in EVENTOS - set(BLOCO_DO_EVENTO):
+        texto = json.dumps(montar_payload(evento, req_exemplo(), blocos=blocos))
+        assert '"negacao"' not in texto and "m1" not in texto and "m2" not in texto, evento
+    # Bloco vazio: o campo da allowlist sai null; bloco ausente ou inválido: omitido.
+    vazio = montar_payload("requisicao.negada", req_exemplo(), blocos={"negacao": {}})
+    assert vazio["negacao"] == {"motivo": None}
+    assert "negacao" not in montar_payload("requisicao.negada", req_exemplo())
+    lixo = {"negacao": "texto"}
+    assert "negacao" not in montar_payload("requisicao.negada", req_exemplo(), blocos=lixo)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(("nome", "bloco"), [("negar", "negacao"), ("cancelar", "cancelamento")])
+def test_motivo_vem_da_linha_gravada_e_nulo_sai_null(repo, c, nome, bloco):  # type: ignore[no-untyped-def]
+    grav = Gravador()
+    svc = ServicoRequisicoes(repo, notificador=grav)
+    rid = svc.criar(c.sol, corpo(c.veiculo))["id"]
+    original = repo.transicionar
+
+    def sem_motivo(requisicao_id: str, status_atual: str, campos: dict[str, Any]) -> Any:
+        linha = original(requisicao_id, status_atual, campos)
+        return {**linha, "motivo": None}  # o que o banco devolveu é o que vale
+
+    repo.transicionar = sem_motivo  # type: ignore[method-assign]
+    svc.executar(nome, quem_age(c, nome), rid, {"motivo": MOTIVO_SENSIVEL})
+    assert grav.blocos[-1][bloco]["motivo"] is None  # type: ignore[index]
+    assert _payload(grav, len(grav.chamadas) - 1)[bloco]["motivo"] is None
+
+
+def test_corpo_http_leva_o_motivo_inteiro_e_continua_assinado() -> None:
+    recebidos: list[httpx.Request] = []
+
+    def h(req: httpx.Request) -> httpx.Response:
+        recebidos.append(req)
+        return httpx.Response(200)
+
+    n = webhook(h)
+    n.notificar("requisicao.negada", req_exemplo(), blocos={"negacao": {"motivo": MOTIVO_LONGO}})
+    assert esperar(lambda: len(recebidos) == 1)
+    n.fechar()
+    r = recebidos[0]
+    assert json.loads(r.content)["negacao"] == {"motivo": MOTIVO_LONGO}
+    ts = r.headers["X-Timestamp"]
+    mac = hmac.new(TOKEN.encode(), ts.encode() + b"." + r.content, hashlib.sha256)
+    assert r.headers["X-Assinatura"] == "sha256=" + mac.hexdigest()
+    assert r.headers["Authorization"] == f"Bearer {TOKEN}"
+    for cab in ("X-Timestamp", "X-Entrega-Id", "X-Evento-Id"):  # cabeçalhos inalterados
+        assert r.headers.get(cab)
+
+
+@pytest.mark.parametrize("falha", ["http", "excecao"])
+def test_entrega_com_falha_nao_loga_o_corpo(caplog, falha) -> None:  # type: ignore[no-untyped-def]
+    caplog.set_level(logging.DEBUG)
+
+    def h(req: httpx.Request) -> httpx.Response:
+        if falha == "excecao":  # mensagem da exceção com o corpo: só o tipo pode ir a log
+            raise httpx.ConnectError(req.content.decode())
+        return httpx.Response(500, text=req.content.decode())
+
+    n = webhook(h)
+    n.notificar(
+        "requisicao.cancelada", req_exemplo(), blocos={"cancelamento": {"motivo": MOTIVO_LONGO}}
+    )
+    assert esperar(lambda: n.falhas == 1)
+    n.fechar()
+    assert "entrega desistida evento=requisicao.cancelada" in caplog.text
+    assert MOTIVO_SENSIVEL not in caplog.text and "Ação adiada" not in caplog.text
 
 
 def test_saida_e_chegada_levam_a_coluna_motivo_na_linha(client_n, auth, c, grav):  # type: ignore[no-untyped-def]

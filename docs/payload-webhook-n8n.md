@@ -30,6 +30,12 @@ Exceção aprovada do resumo (dono do projeto, 2026-11-15): todo evento `requisi
 sem IA. Montado à parte por allowlist fixa desses campos; `observacao` **nunca** entra. Não muda a
 `versao`. Nunca vai a log nem à resposta da API.
 
+Exceção aprovada do motivo (dono do projeto, 2026-11-27): o motivo informado ao negar ou cancelar
+(`requisicoes.motivo`, texto livre que **pode conter dado pessoal**) vai em `cancelamento.motivo`
+(`requisicao.cancelada`) e em `negacao.motivo` (`requisicao.negada`), por allowlist. Nenhum outro
+evento tem bloco de motivo; `contatos` e `resumo` não mudam. Nunca vai a log, nem à notificação
+interna ou ao push.
+
 ## Chaves comuns (todos os eventos)
 
 | Chave | Descrição |
@@ -43,6 +49,7 @@ sem IA. Montado à parte por allowlist fixa desses campos; `observacao` **nunca*
 | `contatos` | só eventos `requisicao.*` (ver abaixo); ausente em `checklist.registrado` ou se a leitura falhar (best-effort) |
 | `resumo` | só eventos `requisicao.*` (ver abaixo); ausente em `checklist.registrado` ou se a leitura falhar (best-effort) |
 | `cancelamento` | só em `requisicao.cancelada` (ver abaixo) |
+| `negacao` | só em `requisicao.negada` (ver abaixo) |
 | `motorista_alteracao` | só em `requisicao.motorista_alterado` (ver abaixo) |
 
 ## `contatos` (todos os eventos de requisição)
@@ -78,10 +85,11 @@ Vem da requisição em memória quando ela tem os campos; senão o backend relê
 não der para ler, a chave **fica ausente** e o evento segue; o log traz só
 `n8n: resumo indisponivel evento=... (<tipo da exceção>)`, sem PII.
 
-## Blocos por evento (aprovados em 2026-11-16, sem dado pessoal)
+## Blocos por evento (aprovados em 2026-11-16; `motivo` em 2026-11-27)
 
 Montados no serviço e filtrados por uma allowlist fixa por evento (`BLOCOS_POR_EVENTO`, em
-`backend/app/notificacoes/n8n.py`): bloco ou campo fora dela é descartado. Não mudam a `versao`.
+`backend/app/notificacoes/n8n.py`): bloco ou campo fora dela é descartado. Todo campo da allowlist
+sai sempre (ausente no serviço => `null`). Não mudam a `versao`.
 
 ### `cancelamento` (`requisicao.cancelada`)
 
@@ -89,9 +97,36 @@ Montados no serviço e filtrados por uma allowlist fixa por evento (`BLOCOS_POR_
 |---|---|
 | `origem` | `solicitante` quando quem cancelou é o dono da requisição (inclusive autorizador/admin cancelando a própria); `equipe` nos demais casos |
 | `status_anterior` | `solicitada` ou `autorizada` |
+| `motivo` | texto do motivo do cancelamento (ver "Motivo" abaixo) |
 
 Quem cancelou (id, nome, contato) **não** é enviado. Uso no n8n: avisar o solicitante quando
 `origem = equipe` (pendência B1).
+
+### `negacao` (`requisicao.negada`)
+
+| Chave | Conteúdo |
+|---|---|
+| `motivo` | texto do motivo da negativa (ver "Motivo" abaixo) |
+
+Quem negou sai em `contatos.autorizador` (`autorizado_por`), como antes.
+
+### Motivo (`cancelamento.motivo` e `negacao.motivo`)
+
+- Vem da linha **já gravada** (`requisicoes.motivo`, devolvida pelo UPDATE da transição), não do
+  corpo da chamada. Se faltar, sai `null`; o n8n deve tratar `null` como "sem motivo".
+- Texto aparado de 1 a 500 caracteres; pode ter **quebras de linha** (`\n`, serializadas como `\n`
+  no JSON; `\r\n` já chega normalizado) e acentos (UTF-8, sem escape `\uXXXX`). O backend não
+  corta, não resume e não reescreve o texto; o corpo do webhook não tem limite de tamanho.
+- O que o n8n precisa repassar: no aviso ao solicitante (WhatsApp/e-mail), incluir o texto de
+  `negacao.motivo` ou `cancelamento.motivo` **como texto puro** (sem interpretar como HTML/Markdown
+  e sem montar comando com ele), mantendo as quebras de linha. Como pode ter dado pessoal, não
+  copiar o motivo para planilhas, logs ou execuções retidas além do necessário (ver retenção das
+  execuções do workflow) e não repassá-lo a IA.
+- Saída e chegada não ganham bloco de motivo: a coluna `motivo` já aparece dentro de
+  `detalhes.requisicao` (linha inteira), sempre `null` (CHECK `ck_requisicoes_motivo`), pois requisição negada ou
+  cancelada não chega a sair.
+- Assinatura (`X-Assinatura`, `X-Timestamp`) e cabeçalhos não mudaram: o nó "Verificar assinatura"
+  segue igual.
 
 ### `motorista_alteracao` (`requisicao.motorista_alterado`)
 
@@ -132,4 +167,5 @@ coberto pelo teste de regressão `test_toda_chave_da_requisicao_vai_em_detalhes_
 `backend/tests/test_notificacoes.py`, `backend/tests/test_motorista_localizacao.py`,
 `backend/tests/test_telefone.py` (telefone e `contatos`), `backend/tests/test_webhook_resumo.py`
 (`resumo`), `backend/tests/test_webhook_motorista_cancelamento.py` (`cancelamento` e
-`requisicao.motorista_alterado`).
+`requisicao.motorista_alterado`), `backend/tests/test_motivo.py` (`negacao.motivo` e
+`cancelamento.motivo`).

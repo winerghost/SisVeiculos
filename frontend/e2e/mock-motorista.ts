@@ -127,6 +127,7 @@ export async function mockarMotorista(page: Page, opcoes: OpcoesMotorista = {}) 
       hora_saida: v.hora_saida,
       trajeto: v.trajeto,
       observacao: null,
+      motivo: null,
       veiculo_id: '11111111-1111-4111-8111-111111111111',
       veiculo_descricao: VEICULO,
       status: v.status,

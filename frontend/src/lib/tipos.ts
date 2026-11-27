@@ -86,6 +86,8 @@ export interface Requisicao {
   hora_saida: string;
   trajeto: string;
   observacao: string | null;
+  /** Motivo informado ao negar ou cancelar (texto da API); null nos demais casos. */
+  motivo?: string | null;
   veiculo_id: string;
   status: Status;
   autorizado_por: string | null;
@@ -214,6 +216,8 @@ export type CorpoAcao = Partial<Record<CampoAcao, number>> & {
   motorista_id?: string;
   /** Só após o 409 `km_alto_confirmar`: o usuário confirmou a distância informada pela API. */
   confirmar_km_alto?: true;
+  /** Negar e cancelar: motivo digitado, enviado como está (a API apara, limita e valida). */
+  motivo?: string;
 };
 
 /** GET /api/admin/requisicoes/<id>/localizacoes (só admin; 403 para os demais). */

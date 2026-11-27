@@ -287,9 +287,15 @@ def test_cancelar_pelo_dono_libera_o_veiculo(api, fabrica) -> None:  # type: ign
     veiculo = fabrica.veiculo()
     rid = _criar(api, fabrica, sol, veiculo).get_json()["id"]
 
-    r = api(sol, "POST", f"/requisicoes/{rid}/cancelar")
+    r = api(sol, "POST", f"/requisicoes/{rid}/cancelar")  # sem motivo: 400, nada persiste
+    assert r.status_code == 400 and r.get_json()["erro"]["codigo"] == "requisicao_invalida"
+    assert api(sol, "GET", f"/requisicoes/{rid}").get_json()["status"] == "solicitada"
+
+    r = api(sol, "POST", f"/requisicoes/{rid}/cancelar", json={"motivo": "  Viagem adiada.\n "})
     assert r.status_code == 200, r.get_json()
     assert r.get_json()["status"] == "cancelada" and r.get_json()["acoes_permitidas"] == []
+    assert r.get_json()["motivo"] == "Viagem adiada."
+    assert api(sol, "GET", f"/requisicoes/{rid}").get_json()["motivo"] == "Viagem adiada."
 
     assert _criar(api, fabrica, sol, veiculo).status_code == 201
 
@@ -299,9 +305,10 @@ def test_negar_encerra_e_bloqueia_novas_transicoes(api, fabrica) -> None:  # typ
     veiculo = fabrica.veiculo()
     rid = _criar(api, fabrica, sol, veiculo).get_json()["id"]
 
-    r = api(aut, "POST", f"/requisicoes/{rid}/negar")
+    r = api(aut, "POST", f"/requisicoes/{rid}/negar", json={"motivo": "Veículo em revisão."})
     assert r.status_code == 200, r.get_json()
     assert r.get_json()["status"] == "negada"
+    assert r.get_json()["motivo"] == "Veículo em revisão."
 
     r = api(aut, "POST", f"/requisicoes/{rid}/autorizar")
     assert r.status_code == 409 and _erro(r)["codigo"] == "transicao_invalida"
@@ -330,7 +337,9 @@ def test_idor_solicitante_nao_ve_nem_cancela_requisicao_alheia(api, fabrica) -> 
 
     r = api(b, "GET", f"/requisicoes/{rid}")
     assert r.status_code == 404 and _erro(r)["codigo"] == "nao_encontrado"
-    assert api(b, "POST", f"/requisicoes/{rid}/cancelar").status_code == 404
+    assert api(b, "POST", f"/requisicoes/{rid}/cancelar").status_code == 404  # 404 antes do 400
+    r = api(b, "POST", f"/requisicoes/{rid}/cancelar", json={"motivo": "x"})
+    assert r.status_code == 404
     ids_b = {x["id"] for x in api(b, "GET", "/requisicoes").get_json()["itens"]}
     assert rid not in ids_b
 

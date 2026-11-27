@@ -39,6 +39,7 @@ from app.services.horario_saida import (
 from app.services.localizacao import validar_localizacao
 from app.services.validacao import (
     KM_LIMITE_CONFIRMACAO,
+    _texto,
     validar_criacao,
     validar_km,
     validar_uuid,
@@ -140,6 +141,12 @@ EVENTO_POR_ACAO = {
     "cancelar": "requisicao.cancelada",
 }
 EVENTO_MOTORISTA_ALTERADO = "requisicao.motorista_alterado"
+
+# Ações que exigem `motivo` (coluna `requisicoes.motivo`) -> verbo usado na mensagem de erro.
+# O motivo é texto livre: nunca vai a log nem aos eventos do n8n de negada/cancelada.
+ACOES_COM_MOTIVO = {"negar": "negar", "cancelar": "cancelar"}
+MAX_MOTIVO = 500
+SEM_TETO = 2**31  # `_texto` sem limite próprio (o teto do motivo tem mensagem específica)
 
 # Webhook n8n em saída/chegada: a linha da requisição e a do veículo vão INTEIRAS, lidas com
 # select('*') por métodos próprios do repositório (`obter_requisicao_completa`,
@@ -667,7 +674,7 @@ class ServicoRequisicoes:
     def _sem_equipe(r: Requisicao, staff: bool, perfil: Perfil | None = None) -> Requisicao:
         """Visão do solicitante: ids de quem agiu só permanecem se for o próprio dono.
 
-        Vigilante vendo requisição alheia: a observação (texto livre) não é devolvida.
+        Vigilante vendo requisição alheia: observação e motivo (texto livre) não são devolvidos.
         """
         if staff:
             return r
@@ -679,6 +686,7 @@ class ServicoRequisicoes:
         }
         if perfil is not None and perfil.role == "vigilante" and r.get("usuario_id") != perfil.id:
             visivel.pop("observacao", None)
+            visivel.pop("motivo", None)
         return visivel
 
     @staticmethod
@@ -876,12 +884,16 @@ class ServicoRequisicoes:
         config = self._repo.ler_configuracoes()
         if not self._pode(acao, perfil, req, config):
             raise SemPermissao(self._mensagem_negada(acao, perfil, req))
+        # Motivo só após anti-IDOR, estado e permissão: 404/409/403 vêm antes do 400.
+        motivo = self._motivo(acao, corpo)
         self._exigir_checklist(acao, req)
         if perfil.role == "motorista":
             return self._executar_motorista(acao, perfil, req, corpo, config)
         campos = {
             "status": t.destino,
             t.campo_ator: perfil.id,
+            # Negar/cancelar: o motivo vai no MESMO update da transição (nunca em log nem no n8n).
+            **({} if motivo is None else {"motivo": motivo}),
             **self._km(acao, req, corpo, perfil),
             # Autorizador/admin NÃO coleta localização: latitude/longitude do corpo são ignoradas.
             **self._motorista_na_autorizacao(acao, perfil, corpo, config),
@@ -1150,6 +1162,33 @@ class ServicoRequisicoes:
             raise TransicaoInvalida("A requisição foi alterada por outra pessoa. Atualize a tela.")
         self._notificar_acao(acao, atualizada, config)  # após o commit
         return self.apresentar(perfil, atualizada)
+
+    @staticmethod
+    def _motivo(acao: str, corpo: Any) -> str | None:
+        """Negar e cancelar exigem `motivo` (texto aparado, até MAX_MOTIVO, quebra de linha
+        permitida). Nas demais ações o campo é ignorado (None). O valor nunca vai a log."""
+        verbo = ACOES_COM_MOTIVO.get(acao)
+        if verbo is None:
+            return None
+        if corpo is not None and not isinstance(corpo, dict):
+            raise RequisicaoInvalida(
+                f"Envie um objeto JSON com o motivo para {verbo} a requisição.", campo="motivo"
+            )
+        dados = corpo or {}
+        if dados.get("motivo") is not None and not isinstance(dados.get("motivo"), str):
+            raise RequisicaoInvalida(
+                f"O motivo para {verbo} a requisição deve ser texto.", campo="motivo"
+            )
+        # `_texto` só limpa e apara (sem teto): o limite é conferido abaixo com mensagem da ação.
+        motivo = _texto(dados, "motivo", SEM_TETO, False, permitir_quebra=True)
+        if motivo is None:
+            raise RequisicaoInvalida(f"Informe o motivo para {verbo} a requisição.", campo="motivo")
+        if len(motivo) > MAX_MOTIVO:
+            raise RequisicaoInvalida(
+                f"O motivo para {verbo} a requisição aceita no máximo {MAX_MOTIVO} caracteres.",
+                campo="motivo",
+            )
+        return motivo
 
     def _motorista_na_autorizacao(
         self, acao: str, perfil: Perfil, corpo: Any, config: Configuracoes

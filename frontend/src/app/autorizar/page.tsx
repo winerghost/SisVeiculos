@@ -168,7 +168,7 @@ function Painel() {
             mostrarSolicitante
             ordenarPorStatus={false}
             ocupado={acao.ocupado}
-            onAcao={(req, a, c) => void acao.executar(req, a, c)}
+            onAcao={(req, a, c) => acao.executar(req, a, c)}
             acaoEmAndamento={acao.emAndamento}
             erroAcao={acao.erro}
             aoRegistrarChecklist={listas.recarregar}
@@ -184,7 +184,7 @@ function Painel() {
                 mostrarSolicitante
                 ocupado={acao.ocupado}
                 acaoEmAndamento={acao.emAndamento?.id === r.id ? acao.emAndamento.acao : null}
-                onAcao={(req, a, c) => void acao.executar(req, a, c)}
+                onAcao={(req, a, c) => acao.executar(req, a, c)}
                 aoRegistrarChecklist={listas.recarregar}
                 motoristas={motoristas}
                 motoristaPadrao={padrao}

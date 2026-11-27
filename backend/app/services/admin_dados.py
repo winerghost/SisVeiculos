@@ -71,6 +71,7 @@ ESQUEMA: dict[str, dict[str, Coluna]] = {
         "hora_saida": ("ts", True),
         "trajeto": (("texto", 500), True),
         "observacao": (("texto", 500), False),
+        "motivo": (("texto", 500), False),
         "veiculo_id": ("uuid", True),
         "status": (("enum", STATUS), True),
         "autorizado_por": ("uuid", False),

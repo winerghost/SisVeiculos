@@ -32,7 +32,10 @@ export function Dialogo({
   descricao?: string;
   onFechar: () => void;
   role?: 'dialog' | 'alertdialog';
-  /** Envio em andamento: Esc e clique no fundo não fecham (o resultado ainda vai chegar). */
+  /**
+   * Esc e clique no fundo não fecham (ex.: envio em andamento, cujo resultado ainda vai chegar, ou
+   * texto digitado que se perderia).
+   */
   bloqueado?: boolean;
   children: React.ReactNode;
 }) {
@@ -57,7 +60,10 @@ export function Dialogo({
       role={role}
       aria-labelledby={aberto ? tituloId : undefined}
       aria-describedby={descricao ? descId : undefined}
-      onClose={() => {
+      onClose={(e) => {
+        // O React propaga close/cancel de um <dialog> aninhado (ex.: motivo dentro de "Mais"):
+        // só o evento do próprio diálogo conta, para o filho não fechar o pai.
+        if (e.target !== e.currentTarget) return;
         // O Chrome ignora preventDefault no 2º Esc seguido: durante o envio, reabre em vez de fechar.
         if (bloqueado && aberto) {
           ref.current?.showModal();
@@ -66,6 +72,7 @@ export function Dialogo({
         onFechar();
       }}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
         // Esc: o <dialog> fecharia sozinho; durante o envio, fica aberto.
         if (bloqueado) e.preventDefault();
       }}

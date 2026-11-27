@@ -92,12 +92,92 @@ for (const [status, mensagem] of [
   });
 }
 
-test('Negar abre a confirmação existente', async ({ page }) => {
-  await entrar(page, { sementes: [{ status: 'solicitada' }] });
+test('Negar abre o diálogo de motivo; Voltar não chama a API; Confirmar envia o motivo', async ({
+  page,
+}) => {
+  const mock = await entrar(page, { sementes: [{ status: 'solicitada' }] });
   await page.getByRole('button', { name: /^Negar requisição de/ }).click();
-  await expect(page.getByRole('alertdialog', { name: 'Negar esta requisição?' })).toBeVisible();
-  await page.getByRole('button', { name: 'Voltar' }).click();
-  await expect(page.getByRole('alertdialog')).toBeHidden();
+  const modal = page.getByRole('dialog', { name: 'Motivo da negação' });
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: 'Voltar' }).click();
+  await expect(modal).toBeHidden();
+  expect(mock.corposAcao).toEqual([]);
+
+  await page.getByRole('button', { name: /^Negar requisição de/ }).click();
+  await modal.getByLabel('Motivo').fill('Fora do horário de expediente.');
+  await modal.getByRole('button', { name: 'Confirmar' }).click();
+  await expect(modal).toBeHidden();
+  expect(mock.corposAcao).toEqual([
+    { acao: 'negar', corpo: { motivo: 'Fora do horário de expediente.' } },
+  ]);
+});
+
+test('Negar: erro da API mantém o diálogo aberto, com o texto e a mensagem', async ({ page }) => {
+  const mock = await entrar(page, {
+    sementes: [{ status: 'solicitada' }],
+    erroMotivo: {
+      status: 500,
+      codigo: 'falha_teste',
+      mensagem: 'Falha interna ao negar.',
+      vezes: 1,
+    },
+  });
+  await page.getByRole('button', { name: /^Negar requisição de/ }).click();
+  const modal = page.getByRole('dialog', { name: 'Motivo da negação' });
+  await modal.getByLabel('Motivo').fill('Motivo digitado.');
+  await modal.getByRole('button', { name: 'Confirmar' }).click();
+
+  await expect(modal.getByText('Falha interna ao negar.')).toBeVisible();
+  await expect(modal.getByLabel('Motivo')).toHaveValue('Motivo digitado.');
+  await modal.getByRole('button', { name: 'Confirmar' }).click();
+  await expect(modal).toBeHidden();
+  expect(mock.corposAcao.map((c) => c.acao)).toEqual(['negar', 'negar']);
+  expect(mock.reqs[0]?.status).toBe('negada');
+});
+
+test('Cancelar pelo "Mais": o motivo abre por cima; fechar o filho não fecha o pai', async ({
+  page,
+}) => {
+  const mock = await entrar(page, { sementes: [{ status: 'solicitada' }] });
+  await page.getByRole('button', { name: /^Mais ações da requisição de/ }).click();
+  const mais = page.getByRole('dialog', { name: 'Mais ações' });
+  await mais.getByRole('button', { name: 'Cancelar requisição' }).click();
+  const motivo = page.getByRole('dialog', { name: 'Motivo do cancelamento' });
+  await expect(motivo).toBeVisible();
+
+  // Esc sem texto fecha só o motivo; "Mais" continua aberto.
+  await page.keyboard.press('Escape');
+  await expect(motivo).toBeHidden();
+  await expect(mais).toBeVisible();
+
+  // "Voltar" também fecha só o filho.
+  await mais.getByRole('button', { name: 'Cancelar requisição' }).click();
+  await motivo.getByRole('button', { name: 'Voltar' }).click();
+  await expect(motivo).toBeHidden();
+  await expect(mais).toBeVisible();
+  expect(mock.corposAcao).toEqual([]);
+
+  await mais.getByRole('button', { name: 'Cancelar requisição' }).click();
+  await motivo.getByLabel('Motivo').fill('Linha 1\nLinha 2');
+  await motivo.getByRole('button', { name: 'Confirmar' }).click();
+  await expect(motivo).toBeHidden();
+  expect(mock.corposAcao).toEqual([{ acao: 'cancelar', corpo: { motivo: 'Linha 1\nLinha 2' } }]);
+});
+
+test('Cancelar pelo "Mais" com erro da API: os dois diálogos ficam abertos', async ({ page }) => {
+  await entrar(page, {
+    sementes: [{ status: 'solicitada' }],
+    erroMotivo: { status: 409, codigo: 'falha_teste', mensagem: 'Não foi possível cancelar.' },
+  });
+  await page.getByRole('button', { name: /^Mais ações da requisição de/ }).click();
+  const mais = page.getByRole('dialog', { name: 'Mais ações' });
+  await mais.getByRole('button', { name: 'Cancelar requisição' }).click();
+  const motivo = page.getByRole('dialog', { name: 'Motivo do cancelamento' });
+  await motivo.getByLabel('Motivo').fill('Tentativa.');
+  await motivo.getByRole('button', { name: 'Confirmar' }).click();
+  await expect(motivo.getByText('Não foi possível cancelar.')).toBeVisible();
+  await expect(motivo.getByLabel('Motivo')).toHaveValue('Tentativa.');
+  await expect(mais).toBeVisible();
 });
 
 test('Ver detalhes em requisição concluída leva ao detalhe', async ({ page }) => {

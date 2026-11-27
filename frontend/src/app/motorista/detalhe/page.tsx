@@ -65,7 +65,7 @@ function Detalhe({ id }: { id: string }) {
         req={v}
         ocupado={acao.ocupado}
         acaoEmAndamento={acao.emAndamento?.id === v.id ? acao.emAndamento.acao : null}
-        onAcao={(rq, a, c) => void acao.executar(rq, a, c)}
+        onAcao={(rq, a, c) => acao.executar(rq, a, c)}
         aoRegistrarChecklist={viagem.recarregar}
       />
     </>

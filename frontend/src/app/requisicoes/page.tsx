@@ -189,7 +189,7 @@ function Conteudo() {
           }}
           mostrarSolicitante={todas}
           ocupado={acao.ocupado}
-          onAcao={(req, a, c) => void acao.executar(req, a, c)}
+          onAcao={(req, a, c) => acao.executar(req, a, c)}
           onOrganizar={(req, a) => void aoOrganizar(req.id, a)}
           processando={organizar.processando}
           acaoEmAndamento={acao.emAndamento}
@@ -206,7 +206,7 @@ function Conteudo() {
               acaoEmAndamento={acao.emAndamento?.id === r.id ? acao.emAndamento.acao : null}
               arquivando={organizar.processando.has(r.id)}
               gestos
-              onAcao={(req, a, c) => void acao.executar(req, a, c)}
+              onAcao={(req, a, c) => acao.executar(req, a, c)}
               onOrganizar={(req, a) => void aoOrganizar(req.id, a)}
             />
           ))}

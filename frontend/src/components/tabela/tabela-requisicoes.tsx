@@ -4,21 +4,15 @@ import * as React from 'react';
 import Link from 'next/link';
 import { Ban, Check, ChevronDown, FileText } from 'lucide-react';
 import { dataCurta, dataHoraNumerica } from '@/lib/formato';
-import type {
-  Acao,
-  CorpoAcao,
-  Motorista,
-  OrdenacaoRequisicoes,
-  Requisicao,
-  Status,
-} from '@/lib/tipos';
+import type { Acao, Motorista, OrdenacaoRequisicoes, Requisicao, Status } from '@/lib/tipos';
 import {
   BotoesAcao,
-  DialogoDecidir,
   temAcoesVisiveis,
   ROTULO_ANDAMENTO,
+  type OnAcao,
   type OnOrganizar,
 } from '@/components/cartao-requisicao';
+import { DialogoMotivo, ehAcaoMotivo } from '@/components/dialogo-motivo';
 import { Button } from '@/components/ui/button';
 import { Dialogo } from '@/components/ui/dialogo';
 import { HoraSaida } from '@/components/ui/hora-saida';
@@ -74,8 +68,6 @@ export const OPCOES_STATUS: Opcao[] = (
     ['cancelada', 'Cancelada'],
   ] as [Status, string][]
 ).map(([valor, rotulo]) => ({ valor, rotulo }));
-
-type OnAcao = (req: Requisicao, acao: Acao, corpo?: CorpoAcao) => void;
 
 /** Ações com botão direto na célula (as demais vão para "Mais"). */
 const DIRETAS: readonly Acao[] = ['autorizar', 'negar'];
@@ -230,21 +222,18 @@ function DialogosDaTabela({
             onFechar={aoFechar}
             onConfirmar={(id) => {
               aoTentar();
-              p.onAcao(req, 'autorizar', id ? { motorista_id: id } : undefined);
-            }}
-          />
-          <DialogoDecidir
-            acoes={modal.aberto && modal.tipo === 'negar' ? ['negar'] : null}
-            ocupado={d.bloqueada}
-            acaoEmAndamento={d.meuAndamento}
-            onFechar={aoFechar}
-            onEscolher={(a) => {
-              aoFechar();
-              p.onAcao(req, a);
+              void p.onAcao(req, 'autorizar', id ? { motorista_id: id } : undefined);
             }}
           />
         </>
       ) : null}
+      {/* Fora de `diretas`: se a recarga após um erro mudar a linha, o motivo e a mensagem ficam. */}
+      <DialogoMotivo
+        acao={modal.aberto && modal.tipo === 'negar' ? 'negar' : null}
+        ocupado={d.bloqueada}
+        onFechar={aoFechar}
+        onConfirmar={(motivo) => p.onAcao(req, 'negar', { motivo })}
+      />
       {d.mostrarMais ? (
         <Dialogo
           aberto={modal.aberto && modal.tipo === 'mais'}
@@ -410,18 +399,23 @@ export function TabelaRequisicoes({
     erroAcao,
   };
 
-  // Estado dos diálogos (um conjunto só). Ao terminar a chamada eles fecham, exceto o de Autorizar
-  // com erro da API: esse fica aberto (motorista preservado) e mostra a mensagem dentro dele.
+  // Estado dos diálogos (um conjunto só). Ao terminar a chamada eles fecham, exceto com erro da API
+  // em Autorizar (fica aberto, motorista preservado, com a mensagem) ou em Negar/Cancelar (o
+  // diálogo de motivo, inclusive o aninhado em "Mais", fica aberto com o texto e a mensagem).
   const [modal, setModal] = React.useState<Modal>(null);
   // Só mostra o erro depois de uma tentativa feita neste modal (evita erro antigo de outra ação).
   const [tentou, setTentou] = React.useState(false);
   const reqModal = modal ? itens.find((r) => r.id === modal.id) : undefined;
-  const emCursoModal = reqModal ? derivar(reqModal, propsAcoes).emCurso : false;
-  const [emCursoAntes, setEmCursoAntes] = React.useState(emCursoModal);
+  const dModal = reqModal ? derivar(reqModal, propsAcoes) : null;
+  const cursoModal = dModal?.meuAndamento ?? (dModal?.arquivando ? 'organizar' : null);
+  const [cursoAntes, setCursoAntes] = React.useState(cursoModal);
   const fechar = () => setModal((m) => (m ? { ...m, aberto: false } : m));
-  if (emCursoAntes !== emCursoModal) {
-    setEmCursoAntes(emCursoModal);
-    if (emCursoAntes && !(modal?.tipo === 'autorizar' && erroAcao)) fechar();
+  if (cursoAntes !== cursoModal) {
+    setCursoAntes(cursoModal);
+    const manter =
+      !!erroAcao &&
+      (modal?.tipo === 'autorizar' || (cursoAntes !== null && ehAcaoMotivo(cursoAntes)));
+    if (cursoAntes !== null && !manter) fechar();
   }
   // A linha saiu da lista (arquivada, recarregada): o diálogo some junto.
   if (modal && !reqModal) setModal(null);

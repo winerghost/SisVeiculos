@@ -87,7 +87,7 @@ function Viagens() {
                 mostrarSolicitante
                 ocupado={acao.ocupado}
                 acaoEmAndamento={acao.emAndamento?.id === r.id ? acao.emAndamento.acao : null}
-                onAcao={(req, a, c) => void acao.executar(req, a, c)}
+                onAcao={(req, a, c) => acao.executar(req, a, c)}
                 aoRegistrarChecklist={listas.recarregar}
                 mostrarChecklist
               />

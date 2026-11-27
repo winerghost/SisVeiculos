@@ -13,6 +13,8 @@ interface Req {
   hora_saida: string;
   trajeto: string;
   observacao: string | null;
+  /** Motivo de negar/cancelar, como a API devolve (null nos demais casos). */
+  motivo?: string | null;
   veiculo_id: string;
   status: 'solicitada' | 'autorizada' | 'em_uso' | 'concluida' | 'negada' | 'cancelada';
   autorizado_em: string | null;
@@ -137,6 +139,10 @@ export interface Opcoes {
   passkeys?: boolean;
   /** Ajustes da API fake de passkeys (fase 5). */
   passkeysApi?: OpcoesPasskeysApi;
+  /** Negar/cancelar respondem com este erro (as N primeiras vezes; padrão: sempre). */
+  erroMotivo?: { status: number; codigo: string; mensagem: string; vezes?: number };
+  /** Atraso (ms) na resposta de negar/cancelar, para testar o envio em andamento. */
+  atrasoMotivoMs?: number;
 }
 
 type ErroApi = { status: number; codigo: string; mensagem: string };
@@ -188,6 +194,7 @@ export async function mockarApi(page: Page, opcoes: Opcoes = {}) {
   const reqs: Req[] = [];
   const corpos: unknown[] = [];
   const corposAcao: { acao: string; corpo: unknown }[] = [];
+  let errosMotivo = 0;
   const agora0 = new Date().toISOString();
   (opcoes.sementes ?? []).forEach((x, i) =>
     reqs.push({
@@ -198,6 +205,7 @@ export async function mockarApi(page: Page, opcoes: Opcoes = {}) {
       hora_saida: agora0,
       trajeto: 'Sede -> Fórum',
       observacao: null,
+      motivo: null,
       veiculo_id: VEICULO_ID,
       status: 'autorizada',
       autorizado_em: agora0,
@@ -723,6 +731,7 @@ export async function mockarApi(page: Page, opcoes: Opcoes = {}) {
         hora_saida: new Date(corpo.hora_saida ?? agora).toISOString(),
         trajeto: corpo.trajeto ?? '',
         observacao: corpo.observacao ?? null,
+        motivo: null,
         veiculo_id: corpo.veiculo_id ?? '',
         status: 'solicitada',
         autorizado_em: null,
@@ -1071,6 +1080,20 @@ export async function mockarApi(page: Page, opcoes: Opcoes = {}) {
     }
     const kmBody = (route.request().postDataJSON() ?? {}) as Record<string, unknown>;
     corposAcao.push({ acao, corpo: route.request().postData() ? kmBody : null });
+    if (acao === 'negar' || acao === 'cancelar') {
+      // Contrato: `motivo` obrigatório, aparado, até 500 caracteres (a API real valida).
+      if (opcoes.atrasoMotivoMs) await new Promise((ok) => setTimeout(ok, opcoes.atrasoMotivoMs));
+      const e = opcoes.erroMotivo;
+      if (e && (e.vezes === undefined || errosMotivo < e.vezes)) {
+        errosMotivo += 1;
+        return erro(route, e.status, e.codigo, e.mensagem);
+      }
+      const motivo = typeof kmBody.motivo === 'string' ? kmBody.motivo.trim() : '';
+      if (!motivo || motivo.length > 500) {
+        return erro(route, 400, 'motivo_obrigatorio', 'Informe o motivo (até 500 caracteres).');
+      }
+      r.motivo = motivo;
+    }
     if (opcoes.km && (acao === 'saida' || acao === 'chegada')) {
       const pedidos = camposAcao(papel, r)[alvo[0]]?.campos_obrigatorios ?? [];
       if (pedidos.some((c) => typeof kmBody[c] !== 'number')) {

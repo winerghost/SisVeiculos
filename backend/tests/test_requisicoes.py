@@ -47,7 +47,16 @@ def criar(client, auth, perfil, veiculo, **extra):  # type: ignore[no-untyped-de
     return client.post("/api/requisicoes", headers=auth(perfil.id), json=corpo(veiculo, **extra))
 
 
-def acao(client, auth, perfil, rid, nome):  # type: ignore[no-untyped-def]
+MOTIVO_TESTE = "Motivo de teste."
+ACOES_COM_MOTIVO = ("negar", "cancelar")
+
+
+def acao(client, auth, perfil, rid, nome, motivo=MOTIVO_TESTE):  # type: ignore[no-untyped-def]
+    """POST da ação. Negar/cancelar exigem `motivo`: vai um padrão (None = sem corpo)."""
+    if nome in ACOES_COM_MOTIVO and motivo is not None:
+        return client.post(
+            f"/api/requisicoes/{rid}/{nome}", headers=auth(perfil.id), json={"motivo": motivo}
+        )
     return client.post(f"/api/requisicoes/{rid}/{nome}", headers=auth(perfil.id))
 
 

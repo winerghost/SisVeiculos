@@ -79,6 +79,9 @@ function Detalhe({ id }: { id: string }) {
           </p>
         ) : null}
         {r.observacao ? <p className="mt-2 break-words">Obs.: {r.observacao}</p> : null}
+        {r.motivo ? (
+          <p className="mt-2 break-words whitespace-pre-line">Motivo: {r.motivo}</p>
+        ) : null}
       </section>
 
       <h2 className="mt-6 mb-2 font-medium text-texto-2">Linha do tempo</h2>
@@ -98,7 +101,7 @@ function Detalhe({ id }: { id: string }) {
         req={r}
         ocupado={acao.ocupado}
         acaoEmAndamento={acao.emAndamento?.id === r.id ? acao.emAndamento.acao : null}
-        onAcao={(rq, a, c) => void acao.executar(rq, a, c)}
+        onAcao={(rq, a, c) => acao.executar(rq, a, c)}
         aoRegistrarChecklist={req.recarregar}
       />
 

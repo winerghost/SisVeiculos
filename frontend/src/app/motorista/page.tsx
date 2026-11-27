@@ -71,7 +71,7 @@ function Viagens() {
       ocupado={acao.ocupado || organizar.processando.has(v.id)}
       acaoEmAndamento={acao.emAndamento?.id === v.id ? acao.emAndamento.acao : null}
       arquivando={organizar.processando.has(v.id)}
-      onAcao={(req, a, c) => void acao.executar(req, a, c)}
+      onAcao={(req, a, c) => acao.executar(req, a, c)}
       onOrganizar={(req, a) => void aoOrganizar(req.id, a)}
       aoRegistrarChecklist={lista.recarregar}
     />

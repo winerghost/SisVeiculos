@@ -22,6 +22,8 @@ import { LinhaDoTempo } from '@/components/linha-do-tempo';
 import { ChecklistRegistrado } from '@/components/checklist-registrado';
 import { FormularioChecklist } from '@/components/formulario-checklist';
 import { ItemArrastavel, type PapelGesto } from '@/components/item-arrastavel';
+import { DialogoMotivo, ehAcaoMotivo, type AcaoMotivo } from '@/components/dialogo-motivo';
+import type { ResultadoAcao } from '@/lib/use-acao';
 import { Alerta } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialogo } from '@/components/ui/dialogo';
@@ -30,7 +32,15 @@ import { Label } from '@/components/ui/label';
 import { HoraSaida } from '@/components/ui/hora-saida';
 import { StatusChip } from '@/components/ui/status-chip';
 
-type OnAcao = (req: Requisicao, acao: Acao, corpo?: CorpoAcao) => void;
+/**
+ * Executa a ação. Devolver a promise (ex.: `useAcao.executar`) permite ao diálogo de motivo ficar
+ * aberto com a mensagem quando a API recusa; sem retorno, vale como concluída.
+ */
+export type OnAcao = (
+  req: Requisicao,
+  acao: Acao,
+  corpo?: CorpoAcao,
+) => void | Promise<ResultadoAcao | void>;
 export type OnOrganizar = (req: Requisicao, acao: AcaoOrganizar) => void;
 
 // Só apresentação: rótulo (para leitor de tela) de cada categoria de `grupos_acao`.
@@ -77,9 +87,9 @@ export function temAcoesVisiveis(
   );
 }
 
-// Negar e cancelar sempre passam por diálogo de confirmação.
-type Decisao = Extract<Acao, 'negar' | 'cancelar'>;
-const ehDecisao = (a: string): a is Decisao => a === 'negar' || a === 'cancelar';
+// Negar e cancelar sempre passam pelo diálogo de motivo (a API exige `motivo`).
+type Decisao = AcaoMotivo;
+const ehDecisao = ehAcaoMotivo;
 
 const ROTULO_CAMPO: Record<CampoKm, string> = {
   km_saida: 'Km de saída',
@@ -265,7 +275,10 @@ function TrocarMotorista({
   );
 }
 
-/** Confirmação de negar/cancelar: só as ações que a API liberou, mais "Voltar". */
+/**
+ * Escolha entre negar e cancelar (gesto com as duas ações liberadas pela API), mais "Voltar". Só
+ * escolhe: o motivo é pedido em seguida pelo DialogoMotivo.
+ */
 export function DialogoDecidir({
   acoes,
   ocupado,
@@ -431,7 +444,7 @@ export function BotoesAcao({
 }) {
   // null = o usuário ainda não mexeu; vale o padrão da API (que pode chegar depois da montagem).
   const [escolha, setEscolha] = React.useState<string | null>(null);
-  const [pedido, setPedido] = React.useState<Decisao[] | null>(null);
+  const [pedido, setPedido] = React.useState<Decisao | null>(null);
   const campoAutorizar = req.campos_acao?.autorizar;
   const candidatos =
     motoristas && motoristas.length > 0 ? motoristas : (campoAutorizar?.motoristas ?? []);
@@ -440,7 +453,18 @@ export function BotoesAcao({
   const permitidas = ocultar
     ? req.acoes_permitidas.filter((a) => !(ocultar as readonly string[]).includes(a))
     : req.acoes_permitidas;
-  if (!temAcoesVisiveis(req, !!onOrganizar, ocultar)) return null;
+  const dialogoMotivo = (
+    <DialogoMotivo
+      acao={pedido}
+      ocupado={ocupado}
+      onFechar={() => setPedido(null)}
+      onConfirmar={(motivo) => (pedido ? onAcao(req, pedido, { motivo }) : undefined)}
+    />
+  );
+  // Após um erro a recarga pode tirar a ação de acoes_permitidas: o diálogo aberto continua
+  // montado, na mesma posição da árvore (com o texto e a mensagem da API), até o usuário voltar.
+  const visivel = temAcoesVisiveis(req, !!onOrganizar, ocultar);
+  if (!visivel && !pedido) return null;
 
   const camposDe = (a: Acao) => req.campos_acao?.[a]?.campos_obrigatorios ?? [];
   // Ação com checklist pendente: o formulário vem antes e o botão só reaparece depois dele.
@@ -532,7 +556,8 @@ export function BotoesAcao({
               carregando={acaoEmAndamento === a}
               // Em 2 colunas no celular estreito o rótulo quebra em 2 linhas sem estourar.
               className="h-auto min-h-12 py-2 leading-tight"
-              onClick={() => (ehDecisao(a) ? setPedido([a]) : enviar(req, a))}
+              aria-haspopup={ehDecisao(a) ? 'dialog' : undefined}
+              onClick={() => (ehDecisao(a) ? setPedido(a) : void enviar(req, a))}
             >
               {acaoEmAndamento === a ? (ROTULO_ANDAMENTO[a] ?? ACOES[a].rotulo) : ACOES[a].rotulo}
             </Button>
@@ -564,6 +589,7 @@ export function BotoesAcao({
   }
 
   const grupos = req.grupos_acao;
+  // Sem ações visíveis (só o diálogo de motivo segue aberto), os blocos saem vazios.
   const blocos = grupos
     ? ORDEM_GRUPOS.map((g) => {
         const lista = (grupos[g] ?? []).filter((a) => permitidas.includes(a));
@@ -587,18 +613,9 @@ export function BotoesAcao({
     : bloco(permitidas);
 
   return (
-    <div className="mt-4 flex flex-col gap-3">
+    <div className={visivel ? 'mt-4 flex flex-col gap-3' : 'contents'}>
       {blocos}
-      <DialogoDecidir
-        acoes={pedido}
-        ocupado={ocupado}
-        acaoEmAndamento={acaoEmAndamento}
-        onFechar={() => setPedido(null)}
-        onEscolher={(a) => {
-          setPedido(null);
-          onAcao(req, a);
-        }}
-      />
+      {dialogoMotivo}
     </div>
   );
 }
@@ -640,6 +657,8 @@ export function CartaoRequisicao({
   motoristaPadrao?: string | null;
 }) {
   const [dialogo, setDialogo] = React.useState<'decidir' | 'autorizar' | null>(null);
+  // Negar/cancelar escolhido pelo gesto: pede o motivo antes de enviar.
+  const [motivoDe, setMotivoDe] = React.useState<Decisao | null>(null);
   const permitidas = req.acoes_permitidas;
   const decisoes = permitidas.filter(ehDecisao);
   const campoAutorizar = req.campos_acao?.autorizar;
@@ -677,7 +696,11 @@ export function CartaoRequisicao({
       esquerda = {
         rotulo: decisoes.length === 1 ? ACOES[decisoes[0]!].rotulo : 'Negar ou cancelar',
         cor: 'erro',
-        onAcionar: () => setDialogo('decidir'),
+        // Uma ação só: direto ao motivo. As duas: primeiro a escolha, depois o motivo.
+        onAcionar: () => {
+          if (decisoes.length === 1) setMotivoDe(decisoes[0]!);
+          else setDialogo('decidir');
+        },
       };
     }
   }
@@ -742,6 +765,9 @@ export function CartaoRequisicao({
         {mostrarSolicitante && req.observacao ? (
           <p className="mt-1 break-words text-texto-2">Obs.: {req.observacao}</p>
         ) : null}
+        {req.motivo ? (
+          <p className="mt-1 break-words whitespace-pre-line text-texto-2">Motivo: {req.motivo}</p>
+        ) : null}
         <LinhaDoTempo linhaDoTempo={req.linha_do_tempo} variante="compacta" className="mt-3" />
       </Link>
       {mostrarChecklist && permitidas.includes('ver_checklist') ? (
@@ -765,8 +791,14 @@ export function CartaoRequisicao({
         onFechar={() => setDialogo(null)}
         onEscolher={(a) => {
           setDialogo(null);
-          onAcao(req, a);
+          setMotivoDe(a);
         }}
+      />
+      <DialogoMotivo
+        acao={motivoDe}
+        ocupado={ocupado}
+        onFechar={() => setMotivoDe(null)}
+        onConfirmar={(motivo) => (motivoDe ? onAcao(req, motivoDe, { motivo }) : undefined)}
       />
       <DialogoAutorizar
         aberto={dialogo === 'autorizar'}
@@ -776,7 +808,7 @@ export function CartaoRequisicao({
         onFechar={() => setDialogo(null)}
         onConfirmar={(id) => {
           setDialogo(null);
-          autorizar(id);
+          void autorizar(id);
         }}
       />
     </ItemArrastavel>

@@ -167,8 +167,15 @@ test.describe('navegador compatível + flag ligada', () => {
       .or(page.locator(CARTAO).first().getByRole('button', { name: 'Negar', exact: true }))
       .first()
       .click();
-    const dialogo = page.getByRole('alertdialog');
-    await dialogo.getByRole('button', { name: 'Negar', exact: true }).click();
+    // Com as duas ações, primeiro a escolha; depois (ou direto, pelo botão) o motivo.
+    const escolha = page.getByRole('alertdialog');
+    const motivo = page.getByRole('dialog', { name: 'Motivo da negação' });
+    await expect(escolha.or(motivo)).toBeVisible();
+    if (await escolha.isVisible()) {
+      await escolha.getByRole('button', { name: 'Negar', exact: true }).click();
+    }
+    await motivo.getByLabel('Motivo').fill('Sem condutor disponível.');
+    await motivo.getByRole('button', { name: 'Confirmar' }).click();
     await expect.poll(() => mock.reqs[0]?.status).toBe('negada');
     await expect.poll(() => padroes(page)).toEqual([[20]]);
     expect(await tentativas(page)).toBe(1);
@@ -177,10 +184,9 @@ test.describe('navegador compatível + flag ligada', () => {
   test('cancelar => confirmação, uma vez', async ({ page }) => {
     const mock = await entrar(page, { tatil: true, sementes: [{ status: 'solicitada' }] });
     await page.locator(CARTAO).first().getByRole('button', { name: 'Cancelar requisição' }).click();
-    await page
-      .getByRole('alertdialog')
-      .getByRole('button', { name: 'Cancelar requisição' })
-      .click();
+    const motivo = page.getByRole('dialog', { name: 'Motivo do cancelamento' });
+    await motivo.getByLabel('Motivo').fill('Agenda remarcada.');
+    await motivo.getByRole('button', { name: 'Confirmar' }).click();
     await expect.poll(() => mock.reqs[0]?.status).toBe('cancelada');
     await expect.poll(() => padroes(page)).toEqual([[20]]);
     expect(await tentativas(page)).toBe(1);

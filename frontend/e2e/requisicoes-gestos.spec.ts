@@ -74,30 +74,41 @@ test('esquerda em Solicitada abre o diálogo com Negar, Cancelar e Voltar; Volta
   await page.keyboard.press('Escape');
   await expect(dialogo).toBeHidden();
 
+  // A escolha continua; depois dela vem o diálogo de motivo.
   await arrastar(page, cartao, -0.6);
   await dialogo.getByRole('button', { name: 'Negar', exact: true }).click();
+  await expect(dialogo).toBeHidden();
+  const motivo = page.getByRole('dialog', { name: 'Motivo da negação' });
+  await expect(motivo).toBeVisible();
+  expect(mock.corposAcao).toEqual([]);
+  await motivo.getByLabel('Motivo').fill('Veículo reservado para a diretoria.');
+  await motivo.getByRole('button', { name: 'Confirmar' }).click();
+  await expect(motivo).toBeHidden();
   await expect(cartao.getByText('Negada', { exact: true }).first()).toBeVisible();
-  expect(mock.corposAcao.map((c) => c.acao)).toEqual(['negar']);
+  expect(mock.corposAcao).toEqual([
+    { acao: 'negar', corpo: { motivo: 'Veículo reservado para a diretoria.' } },
+  ]);
 });
 
-test('botões Negar e Cancelar também passam pelo diálogo de confirmação', async ({ page }) => {
+test('botões Negar e Cancelar pedem o motivo antes de chamar a API', async ({ page }) => {
   const mock = await entrar(page, 'autorizador@exemplo.com', {
     sementes: [{ status: 'solicitada' }],
   });
   const cartao = page.locator(CARTAO).first();
   await cartao.getByRole('button', { name: 'Cancelar requisição' }).click();
 
-  const dialogo = page.getByRole('alertdialog', { name: 'Cancelar esta requisição?' });
+  const dialogo = page.getByRole('dialog', { name: 'Motivo do cancelamento' });
   await expect(dialogo).toBeVisible();
-  // Um único botão de ação: o diálogo só traz a ação que foi clicada.
+  // Um único botão de ação: o diálogo só traz Confirmar e Voltar.
   await expect(dialogo.getByRole('button', { name: 'Negar' })).toHaveCount(0);
   expect(mock.corposAcao).toEqual([]);
-  await dialogo.getByRole('button', { name: 'Cancelar requisição' }).click();
+  await dialogo.getByLabel('Motivo').fill('Reunião adiada.');
+  await dialogo.getByRole('button', { name: 'Confirmar' }).click();
   await expect(cartao.getByText('Cancelada', { exact: true }).first()).toBeVisible();
-  expect(mock.corposAcao.map((c) => c.acao)).toEqual(['cancelar']);
+  expect(mock.corposAcao).toEqual([{ acao: 'cancelar', corpo: { motivo: 'Reunião adiada.' } }]);
 });
 
-test('solicitante: o diálogo da esquerda só oferece Cancelar (conforme acoes_permitidas)', async ({
+test('solicitante: a esquerda vai direto ao motivo do cancelamento (conforme acoes_permitidas)', async ({
   page,
 }) => {
   const mock = await entrar(page, 'solicitante@exemplo.com', {
@@ -110,12 +121,16 @@ test('solicitante: o diálogo da esquerda só oferece Cancelar (conforme acoes_p
   expect(mock.corposAcao).toEqual([]);
   await expect(cartao.getByText('Solicitada', { exact: true }).first()).toBeVisible();
 
+  // Uma ação só: nada de escolha, o motivo é pedido direto.
   await arrastar(page, cartao, -0.6);
-  const dialogo = page.getByRole('alertdialog', { name: 'Cancelar esta requisição?' });
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  const dialogo = page.getByRole('dialog', { name: 'Motivo do cancelamento' });
   await expect(dialogo).toBeVisible();
   await expect(dialogo.getByRole('button', { name: 'Negar' })).toHaveCount(0);
-  await dialogo.getByRole('button', { name: 'Cancelar requisição' }).click();
+  await dialogo.getByLabel('Motivo').fill('Não preciso mais do veículo.');
+  await dialogo.getByRole('button', { name: 'Confirmar' }).click();
   await expect(cartao.getByText('Cancelada', { exact: true }).first()).toBeVisible();
+  await expect(cartao.getByText('Motivo: Não preciso mais do veículo.')).toBeVisible();
 });
 
 test('Concluída: direita arquiva com aviso e Desfazer; botão equivalente sempre visível', async ({

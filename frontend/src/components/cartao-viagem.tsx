@@ -2,8 +2,13 @@
 
 import Link from 'next/link';
 import { dataCurta, dataHora, numero } from '@/lib/formato';
-import type { Acao, CorpoAcao, Requisicao } from '@/lib/tipos';
-import { BotoesAcao, ROTULO_ANDAMENTO, type OnOrganizar } from '@/components/cartao-requisicao';
+import type { Acao, Requisicao } from '@/lib/tipos';
+import {
+  BotoesAcao,
+  ROTULO_ANDAMENTO,
+  type OnAcao,
+  type OnOrganizar,
+} from '@/components/cartao-requisicao';
 import { ItemArrastavel, type PapelGesto } from '@/components/item-arrastavel';
 import { LinhaDoTempo } from '@/components/linha-do-tempo';
 import { StatusChip } from '@/components/ui/status-chip';
@@ -66,7 +71,7 @@ export function CartaoViagem({
   acaoEmAndamento?: Acao | null;
   /** Arquivar/desarquivar em andamento: cobertura no cartão e spinner no botão. */
   arquivando?: boolean;
-  onAcao: (req: Requisicao, acao: Acao, corpo?: CorpoAcao) => void;
+  onAcao: OnAcao;
   /** Arquivar/desarquivar (gesto e botão), só com a ação em `acoes_permitidas`. */
   onOrganizar?: OnOrganizar;
   aoRegistrarChecklist?: () => void | Promise<void>;

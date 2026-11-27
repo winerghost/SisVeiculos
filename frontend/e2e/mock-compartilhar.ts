@@ -56,6 +56,7 @@ function base(id: string, acoes: string[], grupoCancelar: 'solicitar' | 'decidir
     unidade: 'UEA',
     trajeto: 'Sede -> Fórum Federal',
     observacao: null as string | null,
+    motivo: null as string | null,
     veiculo_id: VEICULO_ID,
     veiculo_descricao: 'Veículo 01',
     autorizado_por: null as string | null,

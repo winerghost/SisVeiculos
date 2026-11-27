@@ -163,6 +163,7 @@ class RepoMemoria(
                 "km_percorrido": None,
                 "motorista_id": None,
                 "motorista_alterado_por": None,  # coluna de transporte: o trigger sempre zera
+                "motivo": None,  # só negar/cancelar gravam (no mesmo update da transição)
                 "criado_em": agora,
                 "atualizado_em": agora,
                 **dados,

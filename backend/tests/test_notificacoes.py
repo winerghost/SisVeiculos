@@ -490,6 +490,9 @@ def test_negada_e_cancelada(client_n, auth, cen, grav, repo):  # type: ignore[no
         "requisicao.criada",
         "requisicao.cancelada",
     ]
+    # LGPD: o motivo (texto livre) não sai nos eventos de negada/cancelada.
+    for evento, req in grav.chamadas:
+        assert "motivo" not in montar_payload(evento, req)
 
 
 def test_transicao_que_falha_nao_notifica(client_n, auth, cen, grav):  # type: ignore[no-untyped-def]
@@ -665,6 +668,7 @@ def test_saida_e_chegada_levam_detalhes_completos_e_demais_eventos_nao(client_n,
         assert d is not None and d["momento"] == momento
         assert d["requisicao"]["id"] == rid and d["requisicao"]["observacao"] == "obs-sensivel"
         assert d["requisicao"]["trajeto"] == "AGU -> Fórum"
+        assert "motivo" in d["requisicao"]  # coluna nova (negar/cancelar) chega na linha inteira
         assert d["veiculo"]["id"] == cen.veiculo and "descricao" in d["veiculo"]
         assert d["solicitante"]["id"] == cen.sol.id and d["solicitante"]["nome"]
         assert d["autorizado_por"]["id"] == cen.aut.id

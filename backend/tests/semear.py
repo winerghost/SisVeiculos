@@ -23,6 +23,7 @@ def semear(repo: RepoMemoria, dono: Perfil, veiculo: str, **campos: Any) -> str:
         "hora_saida": "2026-11-10T12:00:00+00:00",
         "trajeto": "AGU -> Fórum",
         "observacao": None,
+        "motivo": None,
         "status": "solicitada",
         "autorizado_por": None,
         "autorizado_em": None,

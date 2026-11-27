@@ -218,7 +218,7 @@ def autorizar(requisicao_id: str) -> Any:
 @requer_auth("autorizador", "admin")
 @limiter.limit(_limite_escrita)
 def negar(requisicao_id: str) -> Any:
-    return _acao("negar", requisicao_id)
+    return _acao("negar", requisicao_id, com_corpo=True)  # corpo obrigatório: motivo
 
 
 @api.post("/requisicoes/<requisicao_id>/saida")
@@ -286,7 +286,7 @@ def obter_viagem_motorista(requisicao_id: str) -> Any:
 @requer_auth()  # solicitante cancela a própria; o service decide pelo dono e pelo estado
 @limiter.limit(_limite_escrita)
 def cancelar(requisicao_id: str) -> Any:
-    return _acao("cancelar", requisicao_id)
+    return _acao("cancelar", requisicao_id, com_corpo=True)  # corpo obrigatório: motivo
 
 
 # -- Checklist (recurso opcional; regra em services/checklist.py) ------------------------

@@ -20,6 +20,13 @@ export type ConfirmacaoKm = {
 
 type Pendente = { req: Requisicao; acao: Acao; corpo?: CorpoAcao; mensagem: string };
 
+/**
+ * Resultado de `executar`, para quem precisa reagir (ex.: o diálogo de motivo fica aberto no
+ * erro). `erro: null` = nada a exibir (outra ação em curso ou confirmação de km pendente).
+ */
+export type ResultadoAcao =
+  { ok: true; requisicao: Requisicao } | { ok: false; erro: string | null };
+
 /** Executa uma ação da API sobre uma requisição; o erro é exibido como veio. */
 export function useAcao(depois: (atualizada: Requisicao) => void | Promise<void>) {
   const { tratarErro } = useAuth();
@@ -31,17 +38,19 @@ export function useAcao(depois: (atualizada: Requisicao) => void | Promise<void>
   const trava = React.useRef(false);
 
   const executar = React.useCallback(
-    async (req: Requisicao, acao: Acao, corpo?: CorpoAcao) => {
-      if (trava.current) return;
+    async (req: Requisicao, acao: Acao, corpo?: CorpoAcao): Promise<ResultadoAcao> => {
+      if (trava.current) return { ok: false, erro: null };
       trava.current = true;
       setEmAndamento({ id: req.id, acao });
       setOcupado(true);
       setErro(null);
       let confirmado = false;
+      let gravada: Requisicao | null = null;
       try {
         const atualizada = await api.executar(req.id, ACOES[acao].rota, corpo);
         // Só após a resposta do backend; complemento, nada depende dele.
         confirmado = true;
+        gravada = atualizada;
         setPendente(null);
         if (acao === 'registrar_saida') tatil.saida();
         else if (acao === 'registrar_chegada') tatil.chegada();
@@ -50,17 +59,21 @@ export function useAcao(depois: (atualizada: Requisicao) => void | Promise<void>
         // O botão usado pode sumir na recarga (a ação sai de acoes_permitidas): o foco vai ao
         // título da página em vez de cair no <body>.
         focarTituloSePerdido();
+        return { ok: true, requisicao: atualizada };
       } catch (e) {
         if (!confirmado && e instanceof ApiErro && e.codigo === 'km_alto_confirmar') {
           // Nada foi gravado: a API pede confirmação. Mantém o formulário como está.
           setPendente({ req, acao, corpo, mensagem: e.message });
-          return;
+          return { ok: false, erro: null };
         }
         setPendente(null);
         if (!confirmado) tatil.erro();
-        setErro(tratarErro(e));
+        const mensagem = tratarErro(e);
+        setErro(mensagem);
         // Estado pode ter mudado no servidor (409): recarrega para refletir acoes_permitidas atuais.
         await depois(req);
+        // A API já gravou (falhou só a recarga): para quem chamou, a ação deu certo.
+        return gravada ? { ok: true, requisicao: gravada } : { ok: false, erro: mensagem };
       } finally {
         trava.current = false;
         setEmAndamento(null);

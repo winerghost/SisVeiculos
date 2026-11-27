@@ -77,4 +77,4 @@ def test_duas_requisicoes_simultaneas_so_uma_persiste() -> None:
         assert sum(isinstance(r, VeiculoOcupado) for r in resultados) == 1
     finally:
         for r in criadas:  # libera o veículo
-            svc.executar("cancelar", autorizador, r["id"])
+            svc.executar("cancelar", autorizador, r["id"], {"motivo": "Limpeza do teste."})

@@ -172,7 +172,7 @@ test('localização: com a permissão, saída e chegada enviam as coordenadas pe
 
   await expect(
     page.getByText(
-      'Sua localização será registrada neste momento e visível apenas ao administrador.',
+      'Sua localização será registrada neste momento. No sistema, só administradores a consultam; ela também é enviada à automação de avisos (n8n) e entra na exportação de dados.',
     ),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Registrar saída' }).click();
@@ -215,7 +215,7 @@ test('localização: a API não pede coordenadas, o aparelho não é consultado'
   // Sem permissão concedida: se o front consultasse a posição, a ação falharia.
   void context;
   const mock = await entrarMotorista(page);
-  await expect(page.getByText(/visível apenas ao administrador/)).toHaveCount(0);
+  await expect(page.getByText(/Sua localização será registrada/)).toHaveCount(0);
   await page.getByRole('button', { name: 'Registrar saída' }).click();
   await expect(page.getByRole('heading', { name: /Em andamento · 1/ })).toBeVisible();
   expect(mock.corposAcao[0]?.corpo).toEqual({});

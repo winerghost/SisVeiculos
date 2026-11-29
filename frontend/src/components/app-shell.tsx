@@ -186,7 +186,7 @@ export function AppShell({
               </span>
             </>
           ) : null}
-          <div className={cn(largo && 'md:flex md:flex-col')}>
+          <div className={cn('min-w-0', largo && 'md:flex md:flex-col')}>
             {sobretitulo ? (
               <p
                 className={cn(

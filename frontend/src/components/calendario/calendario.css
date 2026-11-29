@@ -32,6 +32,15 @@
   overflow: hidden;
 }
 
+/* Semana: cada dia precisa de largura para o evento ser legível e tocável; rola para o lado. */
+.calendario-agu[data-visao='timeGridWeek'] {
+  overflow-x: auto;
+}
+
+.calendario-agu[data-visao='timeGridWeek'] > * {
+  min-width: 48rem;
+}
+
 /* Eventos de linha (mês) e da lista: alvo de toque >= 44px. */
 .calendario-agu .cal-evento-linha,
 .calendario-agu .cal-evento-lista,

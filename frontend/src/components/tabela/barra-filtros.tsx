@@ -82,7 +82,7 @@ export function BarraFiltros({
 
   const select = (campo: keyof ValoresFiltro, rotulo: string, todos: string, opcoes?: Opcao[]) =>
     opcoes && opcoes.length > 0 ? (
-      <div className="min-w-0">
+      <div className="min-w-0 md:w-40">
         <Label htmlFor={`${id}-${campo}`}>{rotulo}</Label>
         <Select id={`${id}-${campo}`} value={valores[campo]} onChange={mudar(campo)}>
           {todos ? <option value="">{todos}</option> : null}
@@ -102,7 +102,7 @@ export function BarraFiltros({
     select('ordenar', 'Ordenar por', '', ordenacoes),
   ];
   const selects = campos.some(Boolean) ? (
-    <div className="grid grid-cols-2 gap-3 md:shrink-0 md:grid-cols-[repeat(4,minmax(8rem,10rem))]">
+    <div className="grid grid-cols-2 gap-3 md:flex md:max-w-full md:flex-wrap md:items-end">
       {campos.map((c, i) => (c ? <React.Fragment key={i}>{c}</React.Fragment> : null))}
     </div>
   ) : null;
@@ -114,7 +114,8 @@ export function BarraFiltros({
     <div
       role="search"
       aria-label="Busca e filtros"
-      className="mb-4 flex flex-col gap-3 md:flex-row md:items-end"
+      // Se a busca e os filtros não couberem numa linha, os filtros descem (sem rolar a página).
+      className="mb-4 flex flex-col gap-3 md:flex-row md:flex-wrap md:items-end"
     >
       <div className="md:min-w-56 md:flex-1">
         <Label htmlFor={busca}>{rotuloBusca}</Label>

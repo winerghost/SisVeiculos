@@ -20,7 +20,9 @@ export function PerfilLogado() {
   if (!eu) return null;
   return (
     <span className="hidden min-w-0 items-center gap-2 md:flex">
-      <span className="max-w-48 truncate text-sm font-medium text-texto">{eu.nome}</span>
+      <span className="max-w-24 truncate text-sm font-medium text-texto lg:max-w-48">
+        {eu.nome}
+      </span>
       <span data-testid="perfil-selo" className="text-xs [&>span]:px-2 [&>span]:py-0.5">
         <ChipRole role={eu.role} />
       </span>

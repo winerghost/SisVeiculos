@@ -384,7 +384,7 @@ test('65-motorista-aviso-localizacao', async ({ page }) => {
   await mockarMotorista(page, { localizacao: true });
   await entrar(page, 'motorista@exemplo.com');
   await page.getByRole('link', { name: 'Minhas viagens' }).click();
-  await expect(page.getByText(/visível apenas ao administrador/).first()).toBeVisible();
+  await expect(page.getByText(/Sua localização será registrada/).first()).toBeVisible();
   await foto(page, '65-motorista-aviso-localizacao');
 });
 

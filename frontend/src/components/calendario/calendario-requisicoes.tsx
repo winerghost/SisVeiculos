@@ -230,7 +230,20 @@ export function CalendarioRequisicoes() {
         </p>
       ) : null}
 
-      <div className="calendario-agu">
+      {visaoAtual === 'timeGridWeek' ? (
+        <p id="calendario-dica-semana" className="text-sm text-texto-2 md:hidden">
+          Deslize para o lado para ver todos os dias.
+        </p>
+      ) : null}
+
+      {/* Semana: em tela estreita o calendário rola para o lado (também pelo teclado). */}
+      <div
+        className="calendario-agu"
+        data-visao={visaoAtual}
+        {...(visaoAtual === 'timeGridWeek'
+          ? { role: 'region', 'aria-label': 'Calendário da semana', tabIndex: 0 }
+          : {})}
+      >
         <FullCalendar
           controller={controller}
           plugins={[classicTheme, dayGridPlugin, timeGridPlugin, listPlugin]}

@@ -70,7 +70,8 @@ CATALOGO: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "motorista_localizacao": (
         "Localização do motorista",
         "O motorista só registra saída e chegada informando a localização (latitude e "
-        "longitude); sem ela o registro é bloqueado. Apenas administradores veem as coordenadas.",
+        "longitude); sem ela o registro é bloqueado. No sistema, só administradores consultam as "
+        "coordenadas; elas também são enviadas ao n8n e entram na exportação de dados.",
         ("motorista_registra",),
     ),
     "vigilante_km": (

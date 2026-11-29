@@ -125,19 +125,22 @@ function EtapaCompleta({
   return (
     <li
       aria-current={etapa.situacao === 'atual' ? 'step' : undefined}
-      className="relative flex min-w-0 gap-3 pb-6 last:pb-0 md:flex-1 md:flex-col md:pr-2 md:pb-0"
+      className="relative flex min-w-0 gap-3 pb-6 last:pb-0 @2xl:flex-1 @2xl:flex-col @2xl:pr-2 @2xl:pb-0"
     >
       {proxima ? (
         <>
-          {/* Vertical (mobile): do marcador ao próximo. */}
+          {/* Vertical (coluna estreita): do marcador ao próximo. */}
           <span
             aria-hidden
-            className={cn('absolute top-10 bottom-0 left-[17px] border-l-2 md:hidden', linha)}
+            className={cn('absolute top-10 bottom-0 left-[17px] border-l-2 @2xl:hidden', linha)}
           />
-          {/* Horizontal (a partir de md). */}
+          {/* Horizontal (coluna a partir de 42rem). */}
           <span
             aria-hidden
-            className={cn('absolute top-[17px] right-1 left-11 hidden border-t-2 md:block', linha)}
+            className={cn(
+              'absolute top-[17px] right-1 left-11 hidden border-t-2 @2xl:block',
+              linha,
+            )}
           />
         </>
       ) : null}
@@ -176,8 +179,9 @@ function EtapaCompleta({
 
 /**
  * Linha do tempo da requisição. Exibe exatamente o que a API enviou (etapas, situação, durações);
- * "compacta" (cartões) é horizontal e sem rolagem; "completa" (detalhe) é vertical no celular e
- * horizontal a partir de md. O estado nunca depende só de cor: há ícone, texto e aria-current.
+ * "compacta" (cartões) é horizontal e sem rolagem; "completa" (detalhe) é vertical e só fica
+ * horizontal quando a coluna que a contém tem 42rem ou mais (a largura da tela não basta).
+ * O estado nunca depende só de cor: há ícone, texto e aria-current.
  */
 export function LinhaDoTempo({
   linhaDoTempo,
@@ -192,12 +196,12 @@ export function LinhaDoTempo({
   const { etapas, texto_equivalente } = linhaDoTempo;
   const compacta = variante === 'compacta';
   return (
-    <div className={className}>
+    <div className={cn(!compacta && '@container', className)}>
       <p className="sr-only">{texto_equivalente}</p>
       <ol
         aria-label="Linha do tempo da requisição"
         data-variante={variante}
-        className={cn(compacta ? 'flex gap-0' : 'flex flex-col md:flex-row')}
+        className={cn(compacta ? 'flex gap-0' : 'flex flex-col @2xl:flex-row')}
       >
         {etapas.map((e, i) =>
           compacta ? (

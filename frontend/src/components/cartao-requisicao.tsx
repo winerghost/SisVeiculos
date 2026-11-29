@@ -170,7 +170,9 @@ function AcaoComCampos({
       {exigeLocal ? (
         <>
           <p className="text-sm text-texto-2">
-            Sua localização será registrada neste momento e visível apenas ao administrador.
+            Sua localização será registrada neste momento. No sistema, só administradores a
+            consultam; ela também é enviada à automação de avisos (n8n) e entra na exportação de
+            dados.
           </p>
           <p role="status" aria-live="polite" className="text-sm text-texto-2">
             {obtendo ? 'Obtendo localização...' : ''}

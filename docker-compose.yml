@@ -111,7 +111,8 @@ services:
       - "127.0.0.1:${FRONTEND_PORT:-8080}:8080"
     read_only: true
     tmpfs:
-      - /tmp
+      # Corpo de upload e temporários do proxy; conta no mem_limit (ver limit_conn no nginx.conf).
+      - /tmp:size=64m
     cap_drop:
       - ALL
     security_opt:

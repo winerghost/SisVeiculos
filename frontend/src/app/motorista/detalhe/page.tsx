@@ -10,6 +10,7 @@ import { AppShell } from '@/components/app-shell';
 import { DadosViagem } from '@/components/cartao-viagem';
 import { BotoesAcao } from '@/components/cartao-requisicao';
 import { LinhaDoTempo } from '@/components/linha-do-tempo';
+import { TrajetoMapaSecao } from '@/components/mapa/trajeto-detalhe';
 import { DialogoKmAlto } from '@/components/dialogo-km-alto';
 import { Alerta } from '@/components/ui/alert';
 import { Spinner } from '@/components/ui/spinner';
@@ -52,6 +53,10 @@ function Detalhe({ id }: { id: string }) {
         <DadosViagem viagem={v} />
         {v.observacao ? <p className="mt-2 break-words">Obs.: {v.observacao}</p> : null}
       </section>
+
+      {v.acoes_permitidas.includes('ver_trajeto_mapa') ? (
+        <TrajetoMapaSecao requisicaoId={v.id} />
+      ) : null}
 
       <h2 className="mt-6 mb-2 font-medium text-texto-2">Acompanhamento da viagem</h2>
       <section

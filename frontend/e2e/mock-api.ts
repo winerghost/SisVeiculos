@@ -137,6 +137,10 @@ export interface Opcoes {
   erroRotacao?: { status: number; codigo: string; mensagem: string };
   /** Liga/desliga eu.recursos.passkeys (omitido: a chave não vai no objeto). Desligado, /api/passkeys* dá 404. */
   passkeys?: boolean;
+  /** Liga eu.recursos.trajeto_mapa (as rotas /api/mapa ficam em mock-mapa.ts). */
+  trajetoMapa?: boolean;
+  /** Ações somadas a `acoes_permitidas` (ex.: ver_trajeto_mapa). */
+  acoesExtras?: string[];
   /** Ajustes da API fake de passkeys (fase 5). */
   passkeysApi?: OpcoesPasskeysApi;
   /** Negar/cancelar respondem com este erro (as N primeiras vezes; padrão: sempre). */
@@ -265,6 +269,7 @@ export async function mockarApi(page: Page, opcoes: Opcoes = {}) {
     if (terminal && (papel === 'autorizador' || dono || registrada)) {
       a.push(arquivadasPor[papel].has(r.id) ? 'desarquivar' : 'arquivar');
     }
+    a.push(...(opcoes.acoesExtras ?? []));
     return a;
   };
   // Checklist: registros por requisição e fotos já enviadas ao "Storage".
@@ -562,6 +567,7 @@ export async function mockarApi(page: Page, opcoes: Opcoes = {}) {
             quilometragem: !!opcoes.km,
             vigilante_km: !!opcoes.km && papel === 'vigilante',
             motorista: !!opcoes.motoristas,
+            trajeto_mapa: !!opcoes.trajetoMapa,
           }),
           // Omitido = undefined: o JSON descarta a chave (os specs testam a flag ausente).
           indicador_conectividade: opcoes.conectividade,

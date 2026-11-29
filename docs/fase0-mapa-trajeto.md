@@ -1,6 +1,6 @@
 # Fase 0 — Revisão do recurso "Trajeto no mapa" (`trajeto_mapa`)
 
-Data: 28/11/2026. Status: **recomendações aprovadas pelo dono (28/11/2026)**; D3 e D4 seguem em aberto. Fases 1 e 2 implementadas (sem commit).
+Data: 28/11/2026. Status: **recomendações aprovadas pelo dono (28/11/2026)**; D3 e D4 seguem em aberto. Fases 1 a 4 implementadas; falta a Fase 5.
 Fontes: cinco revisões somente leitura (banco, backend, frontend/infra, segurança/LGPD e pesquisa do provedor).
 Base: `docs/prompt-claude-code-mapa-trajeto.md` e `docs/plano-mapa-trajeto.md`.
 

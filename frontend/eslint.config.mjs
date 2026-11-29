@@ -6,7 +6,16 @@ const config = [
   ...nextVitals,
   ...nextTs,
   prettier,
-  { ignores: ['.next/**', 'out/**', 'node_modules/**', 'playwright-report/**', 'next-env.d.ts'] },
+  {
+    ignores: [
+      '.next/**',
+      'out/**',
+      'node_modules/**',
+      'playwright-report/**',
+      'next-env.d.ts',
+      'public/vendor/**',
+    ],
+  },
 ];
 
 export default config;

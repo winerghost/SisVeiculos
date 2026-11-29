@@ -40,6 +40,8 @@ export interface OpcoesMotorista {
   motoristaPadrao?: boolean;
   /** Ids de viagens já arquivadas pelo motorista (a viagem concluída tem o id ...442). */
   arquivadasIds?: string[];
+  /** A API inclui `ver_trajeto_mapa` (as rotas do mapa ficam em mock-mapa.ts). */
+  trajetoMapa?: boolean;
 }
 
 const OUTRO = { id: 'ffffffff-ffff-4fff-8fff-ffffffffffff', nome: 'Rita Alves' };
@@ -80,6 +82,7 @@ export async function mockarMotorista(page: Page, opcoes: OpcoesMotorista = {}) 
     const troca = opcoes.trocarMotorista ? ['atribuir_motorista'] : [];
     // Só para o teste da seção de localização: a API real só devolve `ver_localizacao` ao admin.
     const local = opcoes.localizacoesAdmin && v.saida_real_em ? ['ver_localizacao'] : [];
+    if (opcoes.trajetoMapa) local.push('ver_trajeto_mapa');
     if (v.status === 'autorizada') return ['registrar_saida', ...troca];
     if (v.status === 'em_uso') return ['registrar_chegada', ...troca, ...local];
     return [...local, arquivadas.has(v.id) ? 'desarquivar' : 'arquivar'];

@@ -14,6 +14,7 @@ import { BotoesAcao, versaoChecklist } from '@/components/cartao-requisicao';
 import { LocalizacaoRegistroSecao } from '@/components/localizacao-registro';
 import { ChecklistRegistrado } from '@/components/checklist-registrado';
 import { MenuCompartilhar } from '@/components/compartilhar/menu-compartilhar';
+import { TrajetoMapaSecao } from '@/components/mapa/trajeto-detalhe';
 import { DialogoKmAlto } from '@/components/dialogo-km-alto';
 import { Alerta } from '@/components/ui/alert';
 import { Spinner } from '@/components/ui/spinner';
@@ -83,6 +84,10 @@ function Detalhe({ id }: { id: string }) {
           <p className="mt-2 break-words whitespace-pre-line">Motivo: {r.motivo}</p>
         ) : null}
       </section>
+
+      {r.acoes_permitidas.includes('ver_trajeto_mapa') ? (
+        <TrajetoMapaSecao requisicaoId={r.id} />
+      ) : null}
 
       <h2 className="mt-6 mb-2 font-medium text-texto-2">Linha do tempo</h2>
       <section aria-label="Linha do tempo" className="rounded-xl border border-borda bg-white p-4">

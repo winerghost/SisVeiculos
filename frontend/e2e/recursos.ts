@@ -44,6 +44,7 @@ export const GRUPO_DA_ACAO: Record<string, string> = {
   atribuir_motorista: 'designar',
   ver_checklist: 'consultar',
   ver_localizacao: 'consultar',
+  ver_trajeto_mapa: 'consultar',
   arquivar: 'organizar',
   desarquivar: 'organizar',
 };

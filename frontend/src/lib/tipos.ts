@@ -452,11 +452,55 @@ export interface ListaRequisicoes {
   total: number;
 }
 
+// ---- Trajeto no mapa (recurso opcional; backend/app/rotas/mapa.py) ----
+
+/** Coordenadas só em memória: nunca em URL, storage ou log. */
+export interface PontoMapa {
+  latitude: number;
+  longitude: number;
+}
+
+export interface LocalMapa extends PontoMapa {
+  rotulo: string;
+}
+
+/** GET /api/mapa/config. `texto_livre_permitido`: o servidor constatou o mapa indisponível. */
+export interface ConfigMapa {
+  origem_padrao: LocalMapa | null;
+  limites: {
+    consulta_min: number;
+    consulta_max: number;
+    resultados_max: number;
+    rotulo_max: number;
+    distancia_max_km: number;
+  };
+  texto_livre_permitido: boolean;
+}
+
+/** POST /api/mapa/rota. Textos prontos da API; `geometria` é polyline codificada (5 casas). */
+export interface RotaMapa {
+  distancia_m: number;
+  duracao_s: number;
+  distancia_texto: string;
+  duracao_texto: string;
+  geometria: string;
+}
+
+/** GET /api/requisicoes/<id>/trajeto-mapa (só com `ver_trajeto_mapa` em acoes_permitidas). */
+export interface TrajetoMapa extends RotaMapa {
+  origem: LocalMapa;
+  destino: LocalMapa;
+  provedor: string;
+}
+
 export interface NovaRequisicao {
   nome_solicitante: string;
   unidade: string;
   hora_saida: string;
-  trajeto: string;
+  /** Obrigatório na API sem o recurso do mapa; com ele, só quando o mapa está indisponível. */
+  trajeto?: string;
+  /** Só os dois pontos: distância, duração e rota são do servidor. */
+  trajeto_mapa?: { origem: LocalMapa; destino: LocalMapa };
   observacao?: string;
   veiculo_id: string;
 }

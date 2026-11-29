@@ -459,6 +459,22 @@ export const calendario = {
     chamar<import('./tipos').RespostaCalendario>(`/calendario${query(p)}`),
 };
 
+// ---- trajeto no mapa ----
+
+/** Consultas do mapa: sempre POST (texto e coordenadas no corpo, nunca na URL). */
+export const mapa = {
+  config: () => chamar<import('./tipos').ConfigMapa>('/mapa/config'),
+  buscar: (d: { q: string; foco?: import('./tipos').PontoMapa }) =>
+    chamar<{ itens: import('./tipos').LocalMapa[] }>('/mapa/buscar', JSON_POST(d)),
+  reverter: (p: import('./tipos').PontoMapa) =>
+    chamar<{ rotulo: string | null }>('/mapa/reverter', JSON_POST(p)),
+  rota: (d: { origem: import('./tipos').PontoMapa; destino: import('./tipos').PontoMapa }) =>
+    chamar<import('./tipos').RotaMapa>('/mapa/rota', JSON_POST(d)),
+  /** Só com `ver_trajeto_mapa` em acoes_permitidas. */
+  doDetalhe: (id: string) =>
+    chamar<import('./tipos').TrajetoMapa>(`/requisicoes/${enc(id)}/trajeto-mapa`),
+};
+
 // ---- tabela ----
 
 /**

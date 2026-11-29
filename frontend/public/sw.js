@@ -5,7 +5,8 @@
  * - API (/api): network-first e NUNCA gravada em cache. Dados autenticados não são
  *   persistidos; sem rede, a resposta é um erro no formato da API. Sem escrita offline.
  * - Navegação (HTML estático, sem dados de usuário): network-first com cópia para uso offline.
- * - Requisições para outras origens (Supabase) não são interceptadas.
+ * - Requisições para outras origens (Supabase, tiles do mapa) não são interceptadas nem guardadas.
+ * - /vendor (worker do mapa) também não: precisa do CSP atual da resposta.
  * - Web Push: o payload é genérico (sem dados pessoais); o clique só abre destino interno.
  *   As janelas abertas recebem {tipo:'invalidar'} e consultam /api/atualizacoes na hora.
  */

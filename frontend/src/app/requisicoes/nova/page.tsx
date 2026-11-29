@@ -3,12 +3,16 @@
 import * as React from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { CalendarDays } from 'lucide-react';
-import { api } from '@/lib/api';
+import { api, ApiErro } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { useCamada } from '@/lib/use-camada';
 import { useCarga } from '@/lib/use-carga';
 import { diaDoCalendario, montarHoraSaida, rotuloHoraSaida, sugestaoLocal } from '@/lib/formato';
 import { AppShell } from '@/components/app-shell';
 import { CampoVoz } from '@/components/campo-voz';
+import { EscolherLocal, type Papel } from '@/components/mapa/escolher-local';
+import { SeletorTrajeto } from '@/components/mapa/seletor-trajeto';
+import { useTrajeto, type EstadoTrajeto } from '@/components/mapa/use-trajeto';
 import { Alerta } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
@@ -21,11 +25,23 @@ import {
 } from '@/components/ui/drawer';
 import { Input, Select, Textarea, campoBase } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import type { NovaRequisicao } from '@/lib/tipos';
 import { cn } from '@/lib/utils';
 
 const HORAS = Array.from({ length: 24 }, (_, i) => i);
 const MINUTOS = Array.from({ length: 60 }, (_, i) => i);
 const dois = (n: number) => String(n).padStart(2, '0');
+
+/** Só os dois pontos (a API recalcula a rota) e, se a reserva foi liberada, o texto digitado. */
+function corpoTrajetoMapa(
+  t: EstadoTrajeto,
+  texto: string,
+): Pick<NovaRequisicao, 'trajeto' | 'trajeto_mapa'> {
+  return {
+    ...(t.origem && t.destino ? { trajeto_mapa: { origem: t.origem, destino: t.destino } } : {}),
+    ...(t.textoLivre && texto ? { trajeto: texto } : {}),
+  };
+}
 
 function Formulario() {
   const { eu, tratarErro } = useAuth();
@@ -40,6 +56,41 @@ function Formulario() {
   const [observacao, setObservacao] = React.useState('');
   const [erro, setErro] = React.useState<string | null>(null);
   const [enviando, setEnviando] = React.useState(false);
+
+  // Trajeto no mapa: o modo é fixado na montagem, para uma mudança em Configurações não trocar o
+  // campo no meio do preenchimento (a API revalida no envio).
+  const [comMapa] = React.useState(() => eu?.recursos.trajeto_mapa === true);
+  const camada = useCamada<{ papel: Papel; doDestino: boolean }>();
+  const t = useTrajeto(comMapa, camada.aberta !== null);
+
+  function abrirMapa(papel: Papel) {
+    t.limparCandidatos();
+    t.lerOrigemSeFaltar();
+    camada.abrir({ papel, doDestino: false });
+  }
+
+  function trocarOrigem() {
+    camada.abrir({ papel: 'origem', doDestino: true });
+  }
+
+  // Seta da camada: do ajuste da origem volta ao destino; senão, ao formulário.
+  function voltarNaCamada() {
+    if (!camada.aberta?.doDestino) return camada.fechar();
+    t.candidatar('origem', null);
+    camada.abrir({ papel: 'destino', doDestino: false });
+  }
+
+  function confirmarLocal() {
+    if (!camada.aberta) return;
+    const { papel, doDestino } = camada.aberta;
+    const local = t.candidatos[papel];
+    if (!local) return;
+    if (papel === 'origem') t.definirOrigem(local);
+    else t.setDestino(local);
+    t.candidatar(papel, null);
+    if (doDestino) camada.abrir({ papel: 'destino', doDestino: false });
+    else camada.fechar();
+  }
 
   // Hora de saída: valor confirmado e rascunho dentro do Drawer.
   const [aberto, setAberto] = React.useState(false);
@@ -96,19 +147,24 @@ function Formulario() {
         unidade,
         // Sem data escolhida segue vazio: o servidor responde que o campo é obrigatório.
         hora_saida: dia ? montarHoraSaida(dia, hora, minuto) : '',
-        trajeto,
+        ...(comMapa ? corpoTrajetoMapa(t, trajeto) : { trajeto }),
         ...(observacao ? { observacao } : {}),
         veiculo_id: veiculoId,
       });
       router.replace(`/requisicoes/detalhe?id=${encodeURIComponent(criada.id)}`);
     } catch (err) {
       setErro(tratarErro(err));
+      // A API constatou o mapa indisponível: mostra o campo de texto para reenviar.
+      if (comMapa && err instanceof ApiErro) {
+        if (err.codigo === 'trajeto_texto_necessario') t.permitirTexto();
+        else if (err.status === 503) t.recarregarConfig();
+      }
       void veiculos.recarregar(); // a disponibilidade pode ter mudado
       setEnviando(false);
     }
   }
 
-  return (
+  const formulario = (
     <form onSubmit={(e) => void enviar(e)} className="flex flex-col gap-4">
       <p className="text-texto-2">
         Solicite o uso do veículo. Um autorizador vai analisar o pedido.
@@ -181,17 +237,27 @@ function Formulario() {
         </button>
       </div>
 
-      <div>
-        <Label htmlFor="trajeto">Trajeto</Label>
-        <Textarea
-          id="trajeto"
-          maxLength={500}
-          required
-          value={trajeto}
-          onChange={(e) => setTrajeto(e.target.value)}
-          className="focus-visible:border-foco"
+      {comMapa ? (
+        <SeletorTrajeto
+          t={t}
+          camadaAberta={camada.aberta !== null}
+          aoAbrir={abrirMapa}
+          texto={trajeto}
+          aoMudarTexto={setTrajeto}
         />
-      </div>
+      ) : (
+        <div>
+          <Label htmlFor="trajeto">Trajeto</Label>
+          <Textarea
+            id="trajeto"
+            maxLength={500}
+            required
+            value={trajeto}
+            onChange={(e) => setTrajeto(e.target.value)}
+            className="focus-visible:border-foco"
+          />
+        </div>
+      )}
 
       <div>
         <Label htmlFor="observacao">
@@ -201,14 +267,20 @@ function Formulario() {
           id="observacao"
           valor={observacao}
           aoMudar={setObservacao}
+          maxLength={500}
           destinos={[
-            {
-              id: 'trajeto',
-              rotulo: 'Trajeto',
-              valor: trajeto,
-              aoMudar: setTrajeto,
-              maxLength: 500,
-            },
+            // Com o mapa, o trajeto não é ditado.
+            ...(comMapa
+              ? []
+              : [
+                  {
+                    id: 'trajeto',
+                    rotulo: 'Trajeto',
+                    valor: trajeto,
+                    aoMudar: setTrajeto,
+                    maxLength: 500,
+                  },
+                ]),
             {
               id: 'observacao',
               rotulo: 'Observação',
@@ -278,9 +350,26 @@ function Formulario() {
       </Drawer>
     </form>
   );
+
+  return (
+    <>
+      {formulario}
+      {/* Fora do <form>: a camada tem o próprio formulário de busca. */}
+      {camada.aberta ? (
+        <EscolherLocal
+          papel={camada.aberta.papel}
+          t={t}
+          aoVoltar={voltarNaCamada}
+          aoFechar={camada.fechar}
+          aoTrocarOrigem={trocarOrigem}
+          aoConfirmar={confirmarLocal}
+        />
+      ) : null}
+    </>
+  );
 }
 
-export default function NovaRequisicao() {
+export default function PaginaNovaRequisicao() {
   return (
     <AppShell titulo="Nova requisição" voltarPara="/requisicoes">
       <React.Suspense fallback={null}>

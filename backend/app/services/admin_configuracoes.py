@@ -7,6 +7,7 @@ aqui só se gravam flags. Quem aplica cada flag (km, checklist etc.) é o servi�
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from app.errors import DependenciaRecurso, SemPermissao
@@ -140,12 +141,25 @@ CATALOGO: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "entra se o usuário marcar. Depois de compartilhada, a imagem sai do controle do sistema.",
         (),
     ),
+    "trajeto_mapa": (
+        "Trajeto no mapa",
+        "O solicitante escolhe origem e destino no mapa e o trajeto é preenchido sozinho, com "
+        "distância e tempo estimados. Desligado, volta o campo de texto. As buscas e rotas "
+        "passam pelo servidor do sistema, sem nome nem número da requisição, e são enviadas ao "
+        "OpenRouteService (HeiGIT); o aparelho carrega o mapa de fundo do OpenFreeMap, que "
+        "recebe o IP e a área vista. Ligue somente após a aprovação da política de segurança "
+        "da AGU.",
+        (),
+    ),
 }
 ROTULOS_RECURSOS = {k: v[0] for k, v in CATALOGO.items()}
 
 MSG_MFA_SEM_SEGUNDO_FATOR = (
     "Para ligar a verificação em duas etapas, entre antes com o segundo fator (TOTP): "
     "caso contrário você perderia o próprio acesso."
+)
+MSG_MAPA_SEM_CHAVE = (
+    "Para ligar o trajeto no mapa, configure antes a chave do provedor de mapas no servidor."
 )
 
 
@@ -162,8 +176,16 @@ def _dependencias_violadas(estado: dict[str, bool]) -> list[str]:
 
 
 class ServicoConfiguracoes:
-    def __init__(self, repo: Repositorio) -> None:
+    def __init__(
+        self,
+        repo: Repositorio,
+        *,
+        mapa_configurado: bool = False,
+        ao_desligar_mapa: Callable[[], None] | None = None,
+    ) -> None:
         self._repo = repo
+        self._mapa_configurado = mapa_configurado
+        self._ao_desligar_mapa = ao_desligar_mapa
 
     def apresentar(self, cfg: Configuracoes, *, segundo_fator: bool) -> dict[str, Any]:
         estado = cfg.como_dict()
@@ -186,6 +208,8 @@ class ServicoConfiguracoes:
                     motivo = "Ligue antes: " + ", ".join(faltando) + "."
                 elif chave == "mfa" and not segundo_fator:
                     motivo = MSG_MFA_SEM_SEGUNDO_FATOR
+                elif chave == "trajeto_mapa" and not self._mapa_configurado:
+                    motivo = MSG_MAPA_SEM_CHAVE
                 acoes = [] if motivo else ["ligar"]
             itens.append(
                 {
@@ -216,7 +240,11 @@ class ServicoConfiguracoes:
         mudou = {k: v for k, v in pedido.items() if atual.como_dict()[k] != v}
         if mudou.get("mfa") and not segundo_fator:
             raise SemPermissao(MSG_MFA_SEM_SEGUNDO_FATOR, codigo="mfa_requerido")
+        if mudou.get("trajeto_mapa") and not self._mapa_configurado:
+            raise DependenciaRecurso(MSG_MAPA_SEM_CHAVE, codigo="mapa_nao_configurado")
         if not mudou:
             return self.apresentar(atual, segundo_fator=segundo_fator)
         gravado = self._repo.atualizar_configuracoes(mudou, ator_id=admin.id)
+        if mudou.get("trajeto_mapa") is False and self._ao_desligar_mapa is not None:
+            self._ao_desligar_mapa()  # texto buscado e coordenadas saem da memória
         return self.apresentar(gravado, segundo_fator=segundo_fator)

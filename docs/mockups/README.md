@@ -96,3 +96,14 @@ As telas do Motorista (`/motorista` e `/motorista/detalhe`), o registro de local
 Também sem mockup, pendentes de validação visual: o banner de saudação sazonal (texto curto e discreto no topo das telas iniciais pós-login, exibido só se a API devolver texto) e o bloco "Saudações" em Configurações, seção de IA (filtro Pendentes/Aprovadas/Rejeitadas com Aprovar/Rejeitar, formulário de frase manual com a dica `{nome}` e "Gerar com IA").
 
 Também sem mockup, pendente de validação visual: o botão "Resumir com IA" com a caixa do resumo e o selo "Resumo gerado por IA; confira os números do painel", nos painéis de Dashboards (exceto Operação agora) e na prévia de Relatórios. O botão só aparece quando a API devolve `resumo_ia: true`; o resumo é gerado no clique e some quando os filtros mudam.
+
+## Telas propostas (28/11/2026): Trajeto no mapa (`trajeto_mapa`, ainda não implementado)
+
+Mockups de proposta, gerados a partir do design em HTML (não são capturas das rotas reais). Valores, nomes e mapa são ilustrativos. Plano em `docs/plano-mapa-trajeto.md`.
+
+| Arquivo | Tela |
+|---|---|
+| `81-mapa-nova-requisicao` | Nova requisição com o bloco Trajeto preenchido pelo mapa (origem, destino, rota, distância e tempo) |
+| `82-mapa-escolher-destino` | Escolher o destino: busca com botão "Buscar", resultados e mapa com a rota |
+| `83-mapa-detalhe-requisicao` | Detalhe da requisição com o trajeto no mapa |
+| `84-configuracoes-trajeto-mapa` | Configurações com o interruptor "Trajeto no mapa" |

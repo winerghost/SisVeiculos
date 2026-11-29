@@ -22,6 +22,7 @@ from app.services.registro_acessos import RegistradorAcessos
 
 if TYPE_CHECKING:
     from app.ia.servico import ServicoIA
+    from app.mapa.central import CentralMapa
 
 
 @lru_cache(maxsize=8)
@@ -87,6 +88,7 @@ class Dependencias:
     notificador: Notificador = field(default_factory=NotificadorNulo)
     registrador_acessos: RegistradorAcessos | None = None
     ia: ServicoIA | None = None  # IA opcional; None = sem IA (sempre cai no texto padrão)
+    mapa: CentralMapa | None = None  # trajeto no mapa; None ou sem chave = indisponível (503)
 
 
 def deps() -> Dependencias:

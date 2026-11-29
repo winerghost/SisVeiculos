@@ -104,10 +104,12 @@ assert set(DESCRICOES) == set(OCASIOES) == set(CATALOGO)  # noqa: S101 - consist
 class CacheTTL:
     """Cache em memória (por processo) com validade curta, para aliviar o banco.
 
-    Guarda só o gate da IA, as frases aprovadas e textos de resumo (nada de dado pessoal). A cada
-    gravação poda as entradas vencidas e, se passar de `max_entradas`, descarta as mais antigas,
-    para a memória não crescer sem limite. Escritas do admin limpam o cache do processo; os demais
-    processos convergem em até `ttl` segundos.
+    Guarda o gate da IA, as frases aprovadas, textos de resumo e, no trajeto no mapa, o texto
+    buscado e coordenadas (sem identificar o usuário): só em memória e por tempo curto. A cada
+    leitura ou gravação poda as entradas vencidas e, se passar de `max_entradas`, descarta as mais
+    antigas. Sem acesso, a entrada vencida fica na memória, mas nunca é devolvida. Escritas do
+    admin limpam o cache do processo (inclusive o que ainda estava carregando); os demais processos
+    convergem em até `ttl` segundos.
     """
 
     def __init__(
@@ -120,6 +122,7 @@ class CacheTTL:
         self.max_entradas = max_entradas
         self._relogio = relogio
         self._dados: dict[Any, tuple[float, Any]] = {}  # ordem de inserção = ordem de gravação
+        self._geracao = 0  # muda a cada `limpar`
         self._trava = threading.Lock()
 
     def __len__(self) -> int:
@@ -128,17 +131,23 @@ class CacheTTL:
     def obter(self, chave: Any, carregar: Callable[[], Any]) -> Any:
         agora = self._relogio()
         with self._trava:
+            self._podar(agora)
             hit = self._dados.get(chave)
-            if hit is not None and agora - hit[0] < self.ttl:
+            if hit is not None:
                 return hit[1]
+            geracao = self._geracao
         valor = carregar()  # fora da trava: o banco pode demorar
         with self._trava:
-            self._gravar(chave, agora, valor)
+            if geracao == self._geracao:  # limpo durante a carga: não volta para o cache
+                self._gravar(chave, agora, valor)
         return valor
 
-    def _gravar(self, chave: Any, agora: float, valor: Any) -> None:
+    def _podar(self, agora: float) -> None:
         for k in [k for k, (t, _) in self._dados.items() if agora - t >= self.ttl]:
             del self._dados[k]
+
+    def _gravar(self, chave: Any, agora: float, valor: Any) -> None:
+        self._podar(agora)
         self._dados.pop(chave, None)  # regravar move a chave para o fim (mais recente)
         self._dados[chave] = (agora, valor)
         while len(self._dados) > self.max_entradas:
@@ -146,6 +155,7 @@ class CacheTTL:
 
     def limpar(self) -> None:
         with self._trava:
+            self._geracao += 1
             self._dados.clear()
 
 

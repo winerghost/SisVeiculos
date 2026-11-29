@@ -563,13 +563,12 @@ export async function mockarApi(page: Page, opcoes: Opcoes = {}) {
             vigilante_km: !!opcoes.km && papel === 'vigilante',
             motorista: !!opcoes.motoristas,
           }),
-          ...(opcoes.conectividade === undefined
-            ? {}
-            : { indicador_conectividade: opcoes.conectividade }),
-          ...(opcoes.tatil === undefined ? {} : { feedback_tatil: opcoes.tatil }),
-          ...(opcoes.leitorQr === undefined ? {} : { leitor_qr_veiculos: opcoes.leitorQr }),
-          ...(opcoes.vozCampos === undefined ? {} : { voz_campos: opcoes.vozCampos }),
-          ...(opcoes.passkeys === undefined ? {} : { passkeys: opcoes.passkeys }),
+          // Omitido = undefined: o JSON descarta a chave (os specs testam a flag ausente).
+          indicador_conectividade: opcoes.conectividade,
+          feedback_tatil: opcoes.tatil,
+          leitor_qr_veiculos: opcoes.leitorQr,
+          voz_campos: opcoes.vozCampos,
+          passkeys: opcoes.passkeys,
         },
         foto_url: fotoUrl(),
       },

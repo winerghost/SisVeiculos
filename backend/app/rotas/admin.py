@@ -248,21 +248,26 @@ def listar_localizacoes(requisicao_id: str) -> Any:
 
 
 # ------------------------------------------------------------------------- configurações
+def _configuracoes() -> ServicoConfiguracoes:
+    d = deps()
+    com_mapa = d.mapa is not None and d.mapa.configurado
+    return ServicoConfiguracoes(
+        d.repo,
+        mapa_configurado=com_mapa,
+        ao_desligar_mapa=d.mapa.limpar_cache if d.mapa is not None else None,
+    )
+
+
 @admin.get("/configuracoes")
 def obter_configuracoes() -> Any:
-    return jsonify(
-        ServicoConfiguracoes(deps().repo).obter(g.perfil, segundo_fator=tem_segundo_fator(g.claims))
-    )
+    return jsonify(_configuracoes().obter(g.perfil, segundo_fator=tem_segundo_fator(g.claims)))
 
 
 @admin.put("/configuracoes")
 @limiter.limit(_limite_escrita)
 def atualizar_configuracoes() -> Any:
-    return jsonify(
-        ServicoConfiguracoes(deps().repo).atualizar(
-            g.perfil, _corpo(), segundo_fator=tem_segundo_fator(g.claims)
-        )
-    )
+    fator = tem_segundo_fator(g.claims)
+    return jsonify(_configuracoes().atualizar(g.perfil, _corpo(), segundo_fator=fator))
 
 
 # ------------------------------------------------------------------------- IA (configurações)

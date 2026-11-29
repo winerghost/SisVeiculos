@@ -16,6 +16,8 @@ from app.extensions import Dependencias, limiter, registrar_deps
 from app.ia.config import ConfigIA
 from app.ia.repositorio import SupabaseRepositorioIA
 from app.ia.servico import ServicoIA
+from app.mapa.central import CentralMapa
+from app.mapa.provedores import criar_ponto, criar_provedor_mapa
 from app.notificacoes import Notificador, criar_notificador
 from app.repositorios.armazenamento import Armazenamento
 from app.repositorios.armazenamento_avatares import ArmazenamentoAvatares
@@ -55,6 +57,23 @@ class RequisicaoApi(Request):
         return int(current_app.config["DADOS_MAX_BYTES"])
 
 
+def _criar_central_mapa(cfg: Config) -> CentralMapa:
+    """Sem chave (ou provedor fora da allowlist) a central existe, mas só responde 503."""
+    provedor = None
+    if cfg.mapa_configurado():
+        sede = cfg.mapa_sede()
+        foco = criar_ponto(sede[1], sede[2]) if sede else None
+        provedor = criar_provedor_mapa(cfg.mapa_provedor, cfg.ors_api_key, foco)
+    return CentralMapa(
+        provedor,
+        tetos={
+            "buscar": cfg.mapa_teto_diario_busca,
+            "reverter": cfg.mapa_teto_diario_reverso,
+            "rota": cfg.mapa_teto_diario_rota,
+        },
+    )
+
+
 def create_app(
     config: Config | None = None,
     *,
@@ -67,6 +86,7 @@ def create_app(
     registrador_acessos: RegistradorAcessos | None = None,
     servico_ia: ServicoIA | None = None,
     repo_saudacoes: RepositorioSaudacoes | None = None,
+    central_mapa: CentralMapa | None = None,
 ) -> Flask:
     """Dependências (`repo`, `verificador`, `auth_admin`, `armazenamento`) podem ser injetadas
     nos testes; senão vêm da config."""
@@ -176,6 +196,7 @@ def create_app(
             notificador=notificador,
             registrador_acessos=registrador_acessos,
             ia=servico_ia,
+            mapa=central_mapa or _criar_central_mapa(cfg),
         ),
     )
     registrar_erros(app)
@@ -185,6 +206,7 @@ def create_app(
     from app.rotas.atualizacoes import atualizacoes
     from app.rotas.convites import convites
     from app.rotas.dashboards import dashboards
+    from app.rotas.mapa import mapa
     from app.rotas.notificacoes import notificacoes
     from app.rotas.passkeys import passkeys
     from app.rotas.push import push
@@ -196,6 +218,7 @@ def create_app(
     app.register_blueprint(admin)
     app.register_blueprint(convites)
     app.register_blueprint(dashboards)
+    app.register_blueprint(mapa)
     app.register_blueprint(relatorios)
     app.register_blueprint(notificacoes)
     app.register_blueprint(push)

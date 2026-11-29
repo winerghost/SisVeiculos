@@ -109,7 +109,7 @@ export async function mockarAdmin(page: Page, opcoes: OpcoesAdmin = {}) {
         },
       ]
     : [];
-  // As 14 chaves de recursos da API (todas desligadas no início).
+  // Todas as chaves de recursos da API (desligadas no início).
   const config: Record<string, boolean> = { ...recursos() };
   const ia: { mestre: boolean; saudacao: boolean; provedor: unknown; modelo: unknown } = {
     mestre: !!opcoes.saudacaoLigada,
@@ -787,6 +787,16 @@ export async function mockarAdmin(page: Page, opcoes: OpcoesAdmin = {}) {
           exige: [],
           motivo_indisponibilidade: 'Para ligar, entre antes com o segundo fator (TOTP).',
           acoes_permitidas: [],
+        },
+        {
+          chave: 'trajeto_mapa',
+          rotulo: 'Trajeto no mapa',
+          descricao:
+            'O solicitante escolhe origem e destino no mapa e o trajeto é preenchido sozinho, com distância e tempo estimados. Desligado, volta o campo de texto. As buscas e rotas passam pelo servidor do sistema, sem nome nem número da requisição, e são enviadas ao OpenRouteService (HeiGIT); o aparelho carrega o mapa de fundo do OpenFreeMap, que recebe o IP e a área vista. Ligue somente após a aprovação da política de segurança da AGU.',
+          habilitado: config.trajeto_mapa,
+          exige: [],
+          motivo_indisponibilidade: null,
+          acoes_permitidas: [config.trajeto_mapa ? 'desligar' : 'ligar'],
         },
       ];
       return route.fulfill({ json: { recursos: config, itens, acoes_permitidas: ['editar'] } });

@@ -75,7 +75,7 @@ COLUNAS_CONFIG = (
     "notificacao_email_criticos,motorista,motorista_registra,motorista_localizacao,"
     "vigilante_km,autorizador_decide_propria,autorizador_km,motorista_km,notificacao_push,"
     "indicador_conectividade,feedback_tatil,leitor_qr_veiculos,voz_campos,passkeys,"
-    "compartilhar_imagem"
+    "compartilhar_imagem,trajeto_mapa"
 )
 
 
@@ -213,6 +213,7 @@ def _configuracoes(r: dict[str, Any]) -> Configuracoes:
         voz_campos=bool(r.get("voz_campos")),
         passkeys=bool(r.get("passkeys")),
         compartilhar_imagem=bool(r.get("compartilhar_imagem")),
+        trajeto_mapa=bool(r.get("trajeto_mapa")),
     )
 
 

@@ -1,5 +1,5 @@
-// As 14 chaves de `recursos` que a API devolve em /api/eu (catálogo de Configurações do backend:
-// backend/app/services/admin_configuracoes.py). Todas desligadas por padrão, como no servidor.
+// Todas as chaves de `recursos` que a API devolve em /api/eu, na ordem do `CATALOGO` do backend
+// (backend/app/services/admin_configuracoes.py). Todas desligadas por padrão, como no servidor.
 export const CHAVES_RECURSOS = [
   'quilometragem',
   'abastecimento_manutencao',
@@ -15,11 +15,19 @@ export const CHAVES_RECURSOS = [
   'autorizador_decide_propria',
   'autorizador_km',
   'motorista_km',
+  'notificacao_push',
+  'indicador_conectividade',
+  'feedback_tatil',
+  'leitor_qr_veiculos',
+  'voz_campos',
+  'passkeys',
+  'compartilhar_imagem',
+  'trajeto_mapa',
 ] as const;
 
 export type ChaveRecurso = (typeof CHAVES_RECURSOS)[number];
 
-/** Objeto `recursos` completo (14 chaves); `ligados` sobrepõe os que estiverem ligados. */
+/** Objeto `recursos` completo (todas as chaves); `ligados` sobrepõe os que estiverem ligados. */
 export function recursos(ligados: Partial<Record<ChaveRecurso, boolean>> = {}) {
   return Object.fromEntries(CHAVES_RECURSOS.map((c) => [c, ligados[c] === true])) as Record<
     ChaveRecurso,

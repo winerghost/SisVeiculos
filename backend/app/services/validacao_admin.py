@@ -44,6 +44,7 @@ RECURSOS = (
     "voz_campos",
     "passkeys",
     "compartilhar_imagem",
+    "trajeto_mapa",
 )
 
 

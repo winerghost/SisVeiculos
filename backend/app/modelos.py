@@ -51,6 +51,7 @@ class Configuracoes:
     voz_campos: bool = False  # ditado por voz (Web Speech API)
     passkeys: bool = False  # WebAuthn: reautenticação/fator adicional
     compartilhar_imagem: bool = False  # PNG da requisição gerado no aparelho (LGPD)
+    trajeto_mapa: bool = False  # trajeto escolhido no mapa (LGPD; exige chave no servidor)
 
     def como_dict(self) -> dict[str, bool]:
         return {
@@ -75,4 +76,5 @@ class Configuracoes:
             "voz_campos": self.voz_campos,
             "passkeys": self.passkeys,
             "compartilhar_imagem": self.compartilhar_imagem,
+            "trajeto_mapa": self.trajeto_mapa,
         }

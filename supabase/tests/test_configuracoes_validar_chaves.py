@@ -1,6 +1,6 @@
 """Guarda de regressao (achado M4): toda coluna boolean de public.configuracoes (exceto id) precisa
 constar nas DUAS listas manuais de configuracoes_validar() (versao vigente em
-20261201120000_motorista_km.sql):
+20261210120000_trajeto_mapa.sql):
   1. o early-return (`new.<col> is not distinct from old.<col>`): sem ela, mudar so o flag novo
      pularia a exigencia de admin ativo;
   2. o array de chaves da auditoria: sem ela, a mudanca do flag nao gera linha em `auditoria`.
@@ -27,7 +27,7 @@ pytestmark = [
 ]
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
-VIGENTE = "20261201120000_motorista_km.sql"
+VIGENTE = "20261210120000_trajeto_mapa.sql"
 
 _EARLY = re.compile(r"new\.([a-z0-9_]+)\s+is not distinct from\s+old\.([a-z0-9_]+)")
 _ARRAY = re.compile(r"where\s+chave\s*=\s*any\s*\(\s*array\[(.*?)\]\s*\)", re.DOTALL)

@@ -70,6 +70,20 @@ DOMINIOS_PUBLICOS = frozenset(
 RE_DOMINIO = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 
 
+# Trajeto no mapa: nomes aceitos em MAPA_PROVEDOR (a URL de cada um é fixa no código).
+PROVEDORES_MAPA = ("openrouteservice",)
+MAPA_ROTULO_MAX = 150
+_RE_CHAVE_MAPA = re.compile(r"[A-Za-z0-9._~+/=-]{16,512}")
+
+
+def _coordenada(valor: str, limite: float) -> float | None:
+    try:
+        n = float(valor)
+    except ValueError:
+        return None
+    return n if -limite <= n <= limite else None  # nan e inf não passam
+
+
 def _b64url_bytes(valor: str, tamanho: int) -> bytes | None:
     try:
         bruto = base64.urlsafe_b64decode(valor.rstrip("=") + "=" * (-len(valor.rstrip("=")) % 4))
@@ -229,6 +243,17 @@ class Config:
     webauthn_rp_name: str = ""
     webauthn_origins: list[str] = field(default_factory=list)
     limite_passkeys: str = "10 per minute"  # opções/confirmação/revogação, por usuário
+    # Trajeto no mapa (recurso opcional). Sem ORS_API_KEY o recurso não pode ser ligado.
+    mapa_provedor: str = "openrouteservice"
+    ors_api_key: str = field(default="", repr=False)
+    mapa_sede_rotulo: str = ""
+    mapa_sede_lat: str = ""
+    mapa_sede_lon: str = ""
+    mapa_limite_usuario_minuto: int = 20  # por usuário, somando busca, reverso e rota
+    mapa_limite_usuario_dia: int = 150  # por usuário, vale junto com o limite por minuto
+    mapa_teto_diario_busca: int = 1500  # tetos globais por dia, abaixo da cota do provedor
+    mapa_teto_diario_reverso: int = 1500
+    mapa_teto_diario_rota: int = 1500
     testing: bool = False
     # Página do frontend que recebe o convite (o token vai na query `convite`). Vazio = convites
     # desativados: o admin não consegue convidar até a variável ser configurada.
@@ -273,6 +298,26 @@ class Config:
             webauthn_rp_id=os.environ.get("WEBAUTHN_RP_ID", "").strip().lower(),
             webauthn_rp_name=os.environ.get("WEBAUTHN_RP_NAME", "").strip(),
             webauthn_origins=_lista(os.environ.get("WEBAUTHN_ORIGINS")),
+            mapa_provedor=(os.environ.get("MAPA_PROVEDOR", "").strip() or "openrouteservice"),
+            ors_api_key=os.environ.get("ORS_API_KEY", "").strip(),
+            mapa_sede_rotulo=os.environ.get("MAPA_SEDE_ROTULO", "").strip(),
+            mapa_sede_lat=os.environ.get("MAPA_SEDE_LAT", "").strip(),
+            mapa_sede_lon=os.environ.get("MAPA_SEDE_LON", "").strip(),
+            mapa_limite_usuario_minuto=_inteiro(
+                os.environ.get("MAPA_LIMITE_USUARIO_MINUTO"), 20, 1, 120
+            ),
+            mapa_limite_usuario_dia=_inteiro(
+                os.environ.get("MAPA_LIMITE_USUARIO_DIA"), 150, 1, 10_000
+            ),
+            mapa_teto_diario_busca=_inteiro(
+                os.environ.get("MAPA_TETO_DIARIO_BUSCA"), 1500, 1, 100_000
+            ),
+            mapa_teto_diario_reverso=_inteiro(
+                os.environ.get("MAPA_TETO_DIARIO_REVERSO"), 1500, 1, 100_000
+            ),
+            mapa_teto_diario_rota=_inteiro(
+                os.environ.get("MAPA_TETO_DIARIO_ROTA"), 1500, 1, 100_000
+            ),
             email_dominios_relatorio=[
                 d.lstrip("@").lower() for d in _lista(os.environ.get("EMAIL_DOMINIOS_RELATORIO"))
             ],
@@ -305,6 +350,21 @@ class Config:
     def webauthn_configurado(self) -> bool:
         """As três variáveis WEBAUTHN_* presentes e coerentes (sem eco de valores)."""
         return webauthn_valido(self.webauthn_rp_id, self.webauthn_rp_name, self.webauthn_origins)
+
+    def mapa_configurado(self) -> bool:
+        """Provedor na allowlist e chave bem formada (sem eco de valores)."""
+        return self.mapa_provedor in PROVEDORES_MAPA and bool(
+            _RE_CHAVE_MAPA.fullmatch(self.ors_api_key)
+        )
+
+    def mapa_sede(self) -> tuple[str, float, float] | None:
+        """Origem padrão (rótulo, latitude, longitude) ou None se incompleta ou inválida."""
+        lat = _coordenada(self.mapa_sede_lat, 90)
+        lon = _coordenada(self.mapa_sede_lon, 180)
+        rotulo = self.mapa_sede_rotulo
+        if lat is None or lon is None or not 1 <= len(rotulo) <= MAPA_ROTULO_MAX:
+            return None
+        return rotulo, lat, lon
 
     def origens_webauthn(self) -> list[str]:
         """Origens canônicas aceitas (a comparação com o clientDataJSON é por igualdade)."""
@@ -421,6 +481,17 @@ class Config:
             raise RuntimeError(
                 "Configuração WebAuthn inválida em produção: WEBAUTHN_RP_ID não pode ser "
                 "localhost e WEBAUTHN_ORIGINS deve usar https:// com domínio real."
+            )
+        if self.mapa_provedor not in PROVEDORES_MAPA:
+            raise RuntimeError("MAPA_PROVEDOR deve ser: " + ", ".join(PROVEDORES_MAPA) + ".")
+        if self.ors_api_key and not self.mapa_configurado():
+            raise RuntimeError("ORS_API_KEY está em formato inválido.")
+        if (self.mapa_sede_rotulo or self.mapa_sede_lat or self.mapa_sede_lon) and (
+            self.mapa_sede() is None
+        ):
+            raise RuntimeError(
+                "Sede do mapa inválida: defina MAPA_SEDE_ROTULO (até 150 caracteres), "
+                "MAPA_SEDE_LAT e MAPA_SEDE_LON (graus decimais, com ponto)."
             )
         if any(o.strip() == "*" for o in self.cors_origins):
             raise RuntimeError("CORS_ORIGINS não pode conter '*'.")

@@ -52,6 +52,11 @@ class Circuito:
             if self._falhas >= self._limite:
                 self._aberto_ate = self._relogio() + self._abertura
 
+    def desistir(self) -> None:
+        """A chamada permitida não diz nada sobre o provedor: só libera a tentativa meio-aberta."""
+        with self._lock:
+            self._tentativa_em_curso = False
+
     @property
     def aberto(self) -> bool:
         with self._lock:

@@ -10,6 +10,19 @@ export const CREDITOS_MAPA = [
   { texto: 'openrouteservice by HeiGIT', url: 'https://openrouteservice.org' },
 ] as const;
 
+/**
+ * Rota no Google Maps (site ou aplicativo), sem chave. Leva só o destino: a origem fica a cargo do
+ * Google no aparelho. Nada de nome, rótulo ou id da requisição.
+ */
+export function linkGoogleMaps(destino: { latitude: number; longitude: number }): string {
+  const consulta = new URLSearchParams({
+    api: '1',
+    destination: `${destino.latitude},${destino.longitude}`,
+    travelmode: 'driving',
+  });
+  return `https://www.google.com/maps/dir/?${consulta}`;
+}
+
 /** Pedidos ao mapa de fundo: sem cache em disco e sem Referer (vale também no worker). */
 export function pedidoDoMapa(url: string): {
   url: string;

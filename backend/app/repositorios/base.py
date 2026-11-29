@@ -50,6 +50,10 @@ class Repositorio(Protocol):
         """Só rótulos, distância, duração e provedor: coordenadas e geometria nem são lidas."""
         ...
 
+    def duracoes_trajetos(self, requisicao_ids: set[str]) -> dict[str, int]:
+        """Só a duração estimada (segundos) das requisições que têm trajeto no mapa."""
+        ...
+
     def obter_requisicao(self, requisicao_id: str) -> Requisicao | None: ...
 
     def obter_requisicao_completa(self, requisicao_id: str) -> Requisicao | None:

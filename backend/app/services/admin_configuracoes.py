@@ -152,6 +152,13 @@ CATALOGO: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "da AGU.",
         (),
     ),
+    "chegada_prevista": (
+        "Chegada prevista",
+        "Informa a hora prevista de chegada ao destino: a saída mais o tempo estimado da rota. "
+        "É só informativa: o veículo continua liberado apenas no registro da chegada, na volta. "
+        "Requisições sem trajeto no mapa ficam sem previsão.",
+        ("trajeto_mapa",),
+    ),
 }
 ROTULOS_RECURSOS = {k: v[0] for k, v in CATALOGO.items()}
 

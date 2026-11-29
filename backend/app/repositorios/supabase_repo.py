@@ -75,7 +75,7 @@ COLUNAS_CONFIG = (
     "notificacao_email_criticos,motorista,motorista_registra,motorista_localizacao,"
     "vigilante_km,autorizador_decide_propria,autorizador_km,motorista_km,notificacao_push,"
     "indicador_conectividade,feedback_tatil,leitor_qr_veiculos,voz_campos,passkeys,"
-    "compartilhar_imagem,trajeto_mapa"
+    "compartilhar_imagem,trajeto_mapa,chegada_prevista"
 )
 
 
@@ -244,6 +244,7 @@ def _configuracoes(r: dict[str, Any]) -> Configuracoes:
         passkeys=bool(r.get("passkeys")),
         compartilhar_imagem=bool(r.get("compartilhar_imagem")),
         trajeto_mapa=bool(r.get("trajeto_mapa")),
+        chegada_prevista=bool(r.get("chegada_prevista")),
     )
 
 
@@ -748,6 +749,17 @@ class SupabaseRepositorio:
 
     def resumo_trajeto(self, requisicao_id: str) -> dict[str, Any] | None:
         return self._trajeto(CAMPOS_TRAJETO_RESUMO, requisicao_id)
+
+    def duracoes_trajetos(self, requisicao_ids: set[str]) -> dict[str, int]:
+        if not requisicao_ids:
+            return {}
+        res = _exec(
+            lambda: self._c.table("requisicoes_trajetos")
+            .select("requisicao_id,duracao_s")
+            .in_("requisicao_id", sorted(requisicao_ids))
+            .execute()
+        )
+        return {t["requisicao_id"]: t["duracao_s"] for t in res.data or []}
 
     def obter_requisicao(self, requisicao_id: str) -> Requisicao | None:
         res = _exec(

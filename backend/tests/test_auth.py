@@ -55,6 +55,7 @@ def test_token_valido_carrega_role_do_banco(client, repo, auth):  # type: ignore
         "passkeys": False,
         "compartilhar_imagem": False,
         "trajeto_mapa": False,
+        "chegada_prevista": False,
     }
 
 

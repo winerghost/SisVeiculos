@@ -45,6 +45,7 @@ RECURSOS = (
     "passkeys",
     "compartilhar_imagem",
     "trajeto_mapa",
+    "chegada_prevista",
 )
 
 

@@ -72,7 +72,11 @@ expurgo frente a "sem DELETE físico".
 | P14 | Corrigir já o aviso da seção 2? | Sim |
 
 **Respostas do dono (29/11/2026):** P1: **chegada prevista ao destino** (saída mais a duração da ida); o veículo
-continua liberado só no registro da chegada, na volta. P14: aviso da seção 2 corrigido.
+continua liberado só no registro da chegada, na volta. P14: aviso da seção 2 corrigido. Sem situação de atraso.
+
+**Fase 1 (29/11/2026):** flag, cálculo na API, webhook e testes prontos (migration `20261212120000`), sem commit. Falta a
+tela, que depende do mockup. O dono pediu **Google Maps** em vez do provedor atual: em aberto, pode afetar a gravação
+da duração usada aqui.
 
 ## 5. Desenho
 

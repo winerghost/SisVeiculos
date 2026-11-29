@@ -23,6 +23,7 @@ export const CHAVES_RECURSOS = [
   'passkeys',
   'compartilhar_imagem',
   'trajeto_mapa',
+  'chegada_prevista',
 ] as const;
 
 export type ChaveRecurso = (typeof CHAVES_RECURSOS)[number];

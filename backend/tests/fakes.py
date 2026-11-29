@@ -193,6 +193,9 @@ class RepoMemoria(
         t = self.trajetos.get(requisicao_id)
         return dict(t) if t else None
 
+    def duracoes_trajetos(self, requisicao_ids: set[str]) -> dict[str, int]:
+        return {i: t["duracao_s"] for i, t in self.trajetos.items() if i in requisicao_ids}
+
     def resumo_trajeto(self, requisicao_id: str) -> dict[str, Any] | None:
         t = self.trajetos.get(requisicao_id)
         return {c: t[c] for c in CAMPOS_TRAJETO_RESUMO} if t else None

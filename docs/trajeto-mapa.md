@@ -13,7 +13,8 @@ Recurso opcional, desligado por padrão. LGPD: [lgpd-localizacao.md](lgpd-locali
    `tiles.openfreemap.org`, direto para o navegador.
 3. No envio vão só origem e destino. O backend recalcula a rota, gera o rótulo da origem e o texto `trajeto`, e
    grava requisição e trajeto na mesma transação (`criar_requisicao_com_trajeto`).
-4. O detalhe mostra o mapa, após "Ver mapa", se a API devolver `ver_trajeto_mapa`.
+4. O detalhe mostra o mapa, após "Ver mapa", se a API devolver `ver_trajeto_mapa`. A mesma seção tem o link "Abrir
+   no Google Maps" (rota até o destino, sem chave): só ao toque o Google recebe as coordenadas do destino.
 
 Com o mapa indisponível **constatado pelo servidor**, o campo de texto aparece e a requisição nasce sem mapa.
 Desligado, volta o campo de texto, o mapa já gravado some da tela e nada é apagado. O modo é fixado ao abrir o

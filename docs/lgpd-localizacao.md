@@ -117,6 +117,7 @@ com o recurso ligado. Essa leitura **não** é auditada, ao contrário de `local
 |---|---|---|
 | HeiGIT (OpenRouteService, no exterior), chamada só pelo backend | Texto buscado; foco da busca (2 casas, cerca de 1 km; sem posição, a sede como configurada); posição ou ponto tocado (4 casas); origem (3 casas) e destino (5 casas) da rota | Nome, e-mail, id da requisição, IP do usuário |
 | OpenFreeMap, chamado pelo navegador | **IP** do aparelho e **área vista**, que revela a região da origem e do destino | Dados da requisição, rota e marcadores (desenhados no aparelho) |
+| Google (exterior), só ao tocar em "Abrir no Google Maps" no detalhe (exceção de 29/11/2026) | Coordenadas do destino na URL; IP e o que o próprio Google coletar de quem abre (a posição do aparelho, se a pessoa permitir lá) | Origem, rótulos, nome, id e rota |
 | n8n, saída e chegada (`detalhes.trajeto_mapa`) | Rótulos, distância, duração e provedor | Coordenadas e geometria |
 | n8n, todo evento de requisição (`resumo.trajeto`) | Texto `trajeto` | Coordenadas e geometria |
 | BI (`bi.vw_viagens`) | Texto `trajeto` e nome do solicitante das viagens concluídas | Coordenadas e geometria |

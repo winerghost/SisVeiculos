@@ -1,9 +1,10 @@
 'use client';
 
 import * as React from 'react';
-import { Map as IconeMapa } from 'lucide-react';
+import { ExternalLink, Map as IconeMapa } from 'lucide-react';
 import { mapa } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { linkGoogleMaps } from '@/lib/mapa';
 import type { TrajetoMapa } from '@/lib/tipos';
 import { Alerta } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -82,6 +83,19 @@ export function TrajetoMapaSecao({ requisicaoId }: { requisicaoId: string }) {
           duracao={trajeto.duracao_texto}
           rotuloDistancia="Distância estimada"
         />
+        <Button asChild variante="contorno" tamanho="cheio" className="mt-3">
+          <a
+            href={linkGoogleMaps(trajeto.destino)}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-describedby="aviso-google-maps"
+          >
+            <ExternalLink aria-hidden className="size-5" /> Abrir no Google Maps
+          </a>
+        </Button>
+        <p id="aviso-google-maps" className="mt-1 text-sm text-texto-2">
+          Abre em outra aba ou no aplicativo. O Google recebe o local de destino.
+        </p>
         <p className="mt-3 text-sm text-texto-2">
           Visível só para quem já pode ver esta requisição. As coordenadas não aparecem no
           calendário, nos relatórios nem na imagem compartilhada.

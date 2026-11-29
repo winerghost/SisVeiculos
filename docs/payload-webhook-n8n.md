@@ -158,6 +158,7 @@ em lugar nenhum do evento (opção A1). O evento leva `contatos` e `resumo` como
 | `localizacao` | recurso Localização do motorista ligado e registrada no momento | linha de `localizacoes_viagem` do momento (coordenadas, precisão, quando, quem), com a mesma denylist por substring |
 | `checklist` | recurso Checklist ligado e registrado no momento | `{momento, combustivel, avarias, descricao_avarias, registrado_por {id,nome,telefone,email}, registrado_em, quantidade_fotos}` (sem caminhos nem URLs de fotos) |
 | `trajeto_mapa` | recurso Trajeto no mapa ligado e trajeto gravado na criação | `{origem, destino, distancia_m, duracao_s, provedor}` (ver abaixo) |
+| `chegada_prevista_em` | recursos Chegada prevista e Trajeto no mapa ligados e trajeto gravado | ISO 8601 em UTC: saída real (ou a prevista, sem ela) mais `duracao_s`. Previsão de chegada **ao destino**, informativa; em `requisicao.chegada`, compare-a só sabendo que `chegada_real_em` é a volta |
 
 ### `trajeto_mapa` (exceção aprovada em 2026-11-29)
 
@@ -184,4 +185,5 @@ coberto pelo teste de regressão `test_toda_chave_da_requisicao_vai_em_detalhes_
 `backend/tests/test_telefone.py` (telefone e `contatos`), `backend/tests/test_webhook_resumo.py`
 (`resumo`), `backend/tests/test_webhook_motorista_cancelamento.py` (`cancelamento` e
 `requisicao.motorista_alterado`), `backend/tests/test_motivo.py` (`negacao.motivo` e
-`cancelamento.motivo`), `backend/tests/test_trajeto_mapa_requisicao.py` (`trajeto_mapa`).
+`cancelamento.motivo`), `backend/tests/test_trajeto_mapa_requisicao.py` (`trajeto_mapa`),
+`backend/tests/test_chegada_prevista.py` (`chegada_prevista_em`).

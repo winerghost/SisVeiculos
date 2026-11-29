@@ -450,6 +450,19 @@ test('detalhe: o mapa só carrega ao tocar em "Ver mapa"', async ({ page }) => {
   }
   expect(mapa.estilos).toEqual([]);
 
+  // Link externo (só abre ao toque) com o destino e mais nada da requisição.
+  const google = secao.getByRole('link', { name: 'Abrir no Google Maps' });
+  const href = new URL((await google.getAttribute('href'))!);
+  expect(href.origin + href.pathname).toBe('https://www.google.com/maps/dir/');
+  expect(Object.fromEntries(href.searchParams)).toEqual({
+    api: '1',
+    destination: `${FORUM.latitude},${FORUM.longitude}`,
+    travelmode: 'driving',
+  });
+  await expect(google).toHaveAttribute('target', '_blank');
+  await expect(google).toHaveAttribute('rel', 'noopener noreferrer');
+  expect((await google.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+
   await secao.getByRole('button', { name: 'Ver mapa' }).click();
   await expect(secao.getByRole('region', { name: 'Mapa do trajeto' })).toHaveAttribute(
     'data-estado-mapa',

@@ -52,6 +52,7 @@ class Configuracoes:
     passkeys: bool = False  # WebAuthn: reautenticação/fator adicional
     compartilhar_imagem: bool = False  # PNG da requisição gerado no aparelho (LGPD)
     trajeto_mapa: bool = False  # trajeto escolhido no mapa (LGPD; exige chave no servidor)
+    chegada_prevista: bool = False  # previsão de chegada ao destino (exige `trajeto_mapa`)
 
     def como_dict(self) -> dict[str, bool]:
         return {
@@ -77,4 +78,5 @@ class Configuracoes:
             "passkeys": self.passkeys,
             "compartilhar_imagem": self.compartilhar_imagem,
             "trajeto_mapa": self.trajeto_mapa,
+            "chegada_prevista": self.chegada_prevista,
         }

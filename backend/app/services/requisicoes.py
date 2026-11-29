@@ -29,6 +29,7 @@ from app.modelos import Configuracoes, Perfil, Requisicao
 from app.notificacoes import Notificador, NotificadorNulo
 from app.repositorios.auth_admin import AuthAdmin
 from app.repositorios.base import Repositorio
+from app.services.chegada import ESTADOS_COM_PREVISAO, chegada_prevista
 from app.services.filtros_listagem import validar_filtros_listagem
 from app.services.fotos_exibicao import FotosExibicao
 from app.services.horario_saida import (
@@ -633,6 +634,7 @@ class ServicoRequisicoes:
         )
         arquivadas = self._arquivadas_do_usuario(perfil, reqs, config)
         seletor = self._seletor_para_autorizar(perfil, reqs, config)
+        duracoes = self._duracoes_previstas(reqs, config)
         return [
             {
                 **self._sem_equipe(r, staff, perfil),
@@ -652,6 +654,10 @@ class ServicoRequisicoes:
                 "arquivada": r["id"] in arquivadas,
                 # no_prazo | proximo (<= 10 min) | atrasado; null fora de solicitada/autorizada.
                 "situacao_horario": situacao_do_horario(r["status"], r.get("hora_saida"), agora),
+                # Chegada ao destino, só em autorizada/em_uso e com trajeto no mapa; senão null.
+                "chegada_prevista_em": chegada_prevista(
+                    r.get("hora_saida"), r.get("saida_real_em"), duracoes.get(r["id"])
+                ),
                 # Só id e nome (nunca e-mail nem unidade); null enquanto não atribuído.
                 "motorista": self._motorista(r, nomes_motoristas),
                 "campos_acao": self.campos_acao(perfil, r, config, checklists, seletor),
@@ -972,6 +978,21 @@ class ServicoRequisicoes:
             log.warning("trajeto_mapa: consulta indisponivel (%s)", type(exc).__name__)
             return False
 
+    def _duracoes_previstas(
+        self, reqs: list[Requisicao], config: Configuracoes
+    ) -> dict[str, int]:
+        """Uma consulta para o lote. Best-effort: falhou, as previsões ficam null."""
+        if not (config.chegada_prevista and config.trajeto_mapa):
+            return {}
+        ids = {r["id"] for r in reqs if r["status"] in ESTADOS_COM_PREVISAO}
+        if not ids:
+            return {}
+        try:
+            return self._repo.duracoes_trajetos(ids)
+        except Exception as exc:  # noqa: BLE001 - nunca quebra a resposta
+            log.warning("chegada_prevista: consulta indisponivel (%s)", type(exc).__name__)
+            return {}
+
     def _trajeto_webhook(self, requisicao_id: str, evento: str) -> dict[str, Any] | None:
         """Bloco `trajeto_mapa` de saída/chegada por allowlist (exceção aprovada em 2026-11-29):
         nunca coordenadas nem geometria. Best-effort: falhou, o bloco é omitido."""
@@ -1249,6 +1270,10 @@ class ServicoRequisicoes:
             trajeto = self._trajeto_webhook(req["id"], EVENTO_POR_ACAO[acao])
             if trajeto is not None:
                 detalhes["trajeto_mapa"] = trajeto
+                if config.chegada_prevista:
+                    detalhes["chegada_prevista_em"] = chegada_prevista(
+                        req.get("hora_saida"), req.get("saida_real_em"), trajeto["duracao_s"]
+                    )
         if config.checklist and checklist is not None:
             detalhes["checklist"] = {
                 "momento": momento,

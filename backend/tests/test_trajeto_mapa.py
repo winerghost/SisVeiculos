@@ -44,7 +44,8 @@ def test_padrao_desligado() -> None:
 
 def test_catalogo_texto_exato_sem_dependencias() -> None:
     assert CATALOGO[FLAG] == ("Trajeto no mapa", DESCRICAO, ())
-    assert all(FLAG not in exige for _, _, exige in CATALOGO.values())
+    dependentes = [chave for chave, (_, _, exige) in CATALOGO.items() if FLAG in exige]
+    assert dependentes == ["chegada_prevista"]
 
 
 def test_tela_sem_chave_explica_e_nao_oferece_ligar(client, auth, adm):  # type: ignore[no-untyped-def]

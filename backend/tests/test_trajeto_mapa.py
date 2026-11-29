@@ -1,8 +1,8 @@
-"""Recurso opcional `trajeto_mapa`: a flag (os endpoints do mapa estão em test_mapa_api.py).
+"""Recurso opcional `trajeto_mapa`: a flag (os endpoints do mapa estão em test_mapa_api.py; a
+criação, o detalhe e o webhook, em test_trajeto_mapa_requisicao.py).
 
 Desligada por padrão, sem dependências e fora da exportação/importação. Só o admin liga/desliga,
-com auditoria, e ligar exige a chave do provedor no servidor. A criação de requisição ainda não
-muda com a flag ligada (Fase 3).
+com auditoria, e ligar exige a chave do provedor no servidor.
 """
 
 from __future__ import annotations
@@ -137,13 +137,14 @@ def test_repositorio_le_a_coluna(valor: bool) -> None:
     assert FLAG in select.call_args.args[0].split(",")
 
 
-# ------------------------------------------------------------------ criação não muda até a fase 3
-@pytest.mark.parametrize("ligada", [False, True])
-def test_criacao_segue_com_trajeto_de_texto(client, auth, repo, ligada):  # type: ignore[no-untyped-def]
+# ------------------------------------------------------------------ criação só com texto
+# Ligada sem chave no servidor: mapa não configurado, o texto vale (D2).
+@pytest.mark.parametrize(("ligada", "sem_texto"), [(False, 400), (True, 503)])
+def test_criacao_com_trajeto_de_texto(client, auth, repo, ligada, sem_texto):  # type: ignore[no-untyped-def]
     repo.config = replace(repo.config, trajeto_mapa=ligada)
     sol, veiculo = repo.novo_perfil("solicitante"), repo.novo_veiculo()
     r = criar(client, auth, sol, veiculo, trajeto="")
-    assert r.status_code == 400  # o texto continua obrigatório
+    assert r.status_code == sem_texto  # o texto continua obrigatório
     r = criar(client, auth, sol, veiculo)
     assert r.status_code == 201
     j = r.get_json()

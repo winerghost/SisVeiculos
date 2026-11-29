@@ -13,6 +13,7 @@ import pytest
 from app.mapa.provedores import (
     MAX_BYTES_RESPOSTA,
     MAX_ROTULO,
+    Endereco,
     ErroProvedorMapa,
     Lugar,
     Ponto,
@@ -21,6 +22,8 @@ from app.mapa.provedores import (
     cabecalho_autorizacao,
     criar_provedor_mapa,
     geometria_valida,
+    limpar_rotulo,
+    tem_coordenadas,
 )
 from tests.fakes_mapa import GEOMETRIA
 
@@ -77,6 +80,19 @@ def test_busca_contrato() -> None:
     assert req.headers["Authorization"] == CHAVE and CHAVE not in str(req.url)
 
 
+def test_foco_da_consulta_vale_sobre_a_sede() -> None:
+    vistos: list[httpx.Request] = []
+
+    def h(req: httpx.Request) -> httpx.Response:
+        vistos.append(req)
+        return httpx.Response(200, json={"features": []})
+
+    p = provedor(h, Ponto(-10.2, -48.3))
+    p.buscar("forum", limite=5, prazo=5, foco=Ponto(-15.79, -47.88))
+    assert vistos[0].url.params["focus.point.lat"] == "-15.79"
+    assert vistos[0].url.params["focus.point.lon"] == "-47.88"
+
+
 def test_busca_sem_sede_nao_manda_foco() -> None:
     vistos: list[httpx.Request] = []
 
@@ -93,9 +109,10 @@ def test_reverso_contrato() -> None:
 
     def h(req: httpx.Request) -> httpx.Response:
         vistos.append(req)
-        return httpx.Response(200, json={"features": [_feature(-48.33, -10.18, "Rua X")]})
+        props = {"street": "Rua X", "neighbourhood": "Centro", "locality": "Palmas"}
+        return httpx.Response(200, json={"features": [{"properties": props}]})
 
-    assert provedor(h).reverter(A, prazo=5) == "Rua X"
+    assert provedor(h).reverter(A, prazo=5) == Endereco("Rua X", "Centro", "Palmas")
     req = vistos[0]
     assert str(req.url.copy_with(query=None)) == "https://api.heigit.org/pelias/v1/reverse"
     assert dict(req.url.params) == {
@@ -107,9 +124,94 @@ def test_reverso_contrato() -> None:
     assert req.headers["Authorization"] == CHAVE and CHAVE not in str(req.url)
 
 
-def test_reverso_sem_endereco() -> None:
-    p = provedor(lambda _r: httpx.Response(200, json={"features": []}))
+@pytest.mark.parametrize(
+    "itens",
+    [
+        [],
+        [None],
+        [{"properties": None}],
+        [{"properties": {"label": "Rua X, 12", "name": "Padaria", "housenumber": "12"}}],
+    ],
+)
+def test_reverso_sem_endereco(itens: list[Any]) -> None:
+    p = provedor(lambda _r: httpx.Response(200, json={"features": itens}))
     assert p.reverter(A, prazo=5) is None
+
+
+@pytest.mark.parametrize(
+    ("props", "esperado"),
+    [
+        (  # número do imóvel fora; o da quadra faz parte do nome
+            {
+                "layer": "address",
+                "name": "Quadra 104 Sul Alameda 2 17",
+                "label": "Quadra 104 Sul Alameda 2 17, Palmas, TO, Brasil",
+                "housenumber": "17",
+                "street": "Quadra 104 Sul Alameda 2",
+                "locality": "Palmas",
+            },
+            Endereco("Quadra 104 Sul Alameda 2", None, "Palmas"),
+        ),
+        (  # estabelecimento: o nome nunca sai
+            {"layer": "venue", "name": "Clínica Z", "neighbourhood": "104 Sul", "county": "Palmas"},
+            Endereco(None, "104 Sul", "Palmas"),
+        ),
+        (
+            {"layer": "street", "name": "Avenida NS 2", "borough": "Sul", "localadmin": "Palmas"},
+            Endereco("Avenida NS 2", "Sul", "Palmas"),
+        ),
+        (
+            {"street": 5, "neighbourhood": "<b>", "locality": " Palmas\n"},
+            Endereco(None, "b", "Palmas"),
+        ),
+    ],
+)
+def test_reverso_so_campos_estruturados(props: dict[str, Any], esperado: Endereco) -> None:
+    p = provedor(lambda _r: httpx.Response(200, json={"features": [{"properties": props}]}))
+    assert p.reverter(A, prazo=5) == esperado
+    assert "Palmas" not in repr(esperado)
+
+
+@pytest.mark.parametrize(
+    ("texto", "ok"),
+    [
+        ("-10.18412, -48.33371", True),
+        ("Casa 10,184 48,333", True),
+        ("10.184/48.333", True),
+        ("10° 11' S", True),
+        ("lat -10.18412 lon -48.33371", True),
+        ("10.184S48.333W", True),
+        ("10,18412 e depois, bem longe, 48,33371", True),
+        ("10.184\n48.333", True),
+        ("−10.18412 −48.33371", True),
+        ("−10.18412−48.33371", True),
+        ("10.18°", True),
+        ("10,18412 º S", True),
+        ("10.18 Graus", True),
+        ("https://exemplo.test/x", True),
+        ("HTTP://exemplo.test", True),
+        ("www.exemplo.test", True),
+        ("maps.app.goo.gl/AbC", True),
+        ("google.com.br/maps?q=1", True),
+        ("geo:-10,-48", True),
+        ("Quadra 104 Sul, Alameda 5, Lote 12", False),
+        ("Quadra 104 Sul, Av. JK, 1500", False),
+        ("BR-153, km 10.5", False),
+        ("km 12,5 da TO-050", False),
+        ("km 12,5 a km 18,75 da TO-050", False),
+        ("Avenida Teotônio Segurado, 1.500", False),
+        ("CEP 77006-020, Palmas – TO", False),
+        ("CNPJ 12.345.678/0001-90", False),
+        ("Bloco B, 2º andar, sala 10", False),
+        ("Sec.Fazenda/TO, Av.JK/Centro", False),
+    ],
+)
+def test_padrao_de_coordenadas(texto: str, ok: bool) -> None:
+    assert tem_coordenadas(texto) is ok
+
+
+def test_rotulo_normaliza_o_menos_unicode_e_mantem_o_travessao() -> None:
+    assert limpar_rotulo("Lote −5 － A – TO") == "Lote -5 - A – TO"
 
 
 def test_rota_contrato_lon_lat() -> None:

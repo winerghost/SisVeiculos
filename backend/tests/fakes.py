@@ -16,7 +16,13 @@ from typing import Any
 
 from app.errors import VeiculoOcupado
 from app.modelos import ESTADOS_ABERTOS, Configuracoes, Perfil, Requisicao
-from app.repositorios.supabase_repo import filtrar_colunas, rotulo_veiculo
+from app.repositorios.supabase_repo import (
+    CAMPOS_REQ_RPC,
+    CAMPOS_TRAJETO,
+    CAMPOS_TRAJETO_RESUMO,
+    filtrar_colunas,
+    rotulo_veiculo,
+)
 from tests.fakes_admin import ANTES, AdminMemoria, erro_db
 from tests.fakes_atualizacoes import AtualizacoesMemoria
 from tests.fakes_checklist import ChecklistMemoria
@@ -83,6 +89,8 @@ class RepoMemoria(
         self.config = Configuracoes()
         # Tabela `localizacoes_viagem` (dado sensível) e as chamadas da RPC do motorista.
         self.localizacoes: list[dict[str, Any]] = []
+        # Tabela `requisicoes_trajetos` (dado sensível): requisicao_id -> linha.
+        self.trajetos: dict[str, dict[str, Any]] = {}
         # Tabela `requisicoes_arquivadas`: (usuario_id, requisicao_id) -> arquivada_em (PK).
         self.arquivadas: dict[tuple[str, str], str] = {}
         self.chamadas_rpc_motorista: list[dict[str, Any]] = []
@@ -140,38 +148,89 @@ class RepoMemoria(
 
     def inserir_requisicao(self, dados: dict[str, Any]) -> Requisicao:
         with self._lock:  # a "constraint" do banco: checagem + gravação atômicas
-            if any(
-                r["veiculo_id"] == dados["veiculo_id"] and r["status"] in ESTADOS_ABERTOS
-                for r in self.requisicoes.values()
-            ):
-                raise VeiculoOcupado("Este veículo já possui uma requisição em aberto.")
-            rid = str(uuid.uuid4())
-            agora = datetime.now(UTC).isoformat()
-            req: Requisicao = {
-                "id": rid,
-                "status": "solicitada",
-                "autorizado_por": None,
-                "autorizado_em": None,
-                "saida_real_em": None,
-                "chegada_real_em": None,
-                "saida_registrada_por": None,
-                "chegada_registrada_por": None,
-                "cancelada_por": None,
-                "cancelada_em": None,
-                "km_saida": None,
-                "km_chegada": None,
-                "km_percorrido": None,
-                "motorista_id": None,
-                "motorista_alterado_por": None,  # coluna de transporte: o trigger sempre zera
-                "motivo": None,  # só negar/cancelar gravam (no mesmo update da transição)
-                "criado_em": agora,
-                "atualizado_em": agora,
-                **dados,
-            }
-            req["km_percorrido"] = self._km_percorrido(req)  # trigger: ignora valor do cliente
-            self.requisicoes[rid] = req
-            self.auditoria.append((rid, None, "solicitada"))
-            return dict(req)
+            return self._inserir_requisicao(dados)
+
+    # -- trajeto no mapa (emula a RPC `criar_requisicao_com_trajeto`) -------------------------
+    def criar_requisicao_com_trajeto(
+        self, dados: dict[str, Any], trajeto: dict[str, Any]
+    ) -> Requisicao:
+        with self._lock:  # uma transação: erro em qualquer parte não grava nada
+            if not self.config.trajeto_mapa:
+                raise erro_db("AG047", "O trajeto no mapa está desligado em Configurações.")
+            self._validar_trajeto(trajeto)
+            req = self._inserir_requisicao({c: dados[c] for c in CAMPOS_REQ_RPC})
+            self.trajetos[req["id"]] = {c: trajeto[c] for c in CAMPOS_TRAJETO}
+            self.eventos.append(
+                {
+                    "tabela": "requisicoes",
+                    "registro_id": req["id"],
+                    "acao": "trajeto_mapa_registrado",
+                    "ator_id": req["usuario_id"],
+                    "de": None,
+                    "para": None,
+                    "detalhes": {"recurso": "trajeto_mapa"},
+                }
+            )
+            return filtrar_colunas(req)
+
+    @staticmethod
+    def _validar_trajeto(t: dict[str, Any]) -> None:
+        """CHECKs de `requisicoes_trajetos` (a RPC troca todos por 22023)."""
+        ok = (
+            all(1 <= len(t[f"{p}_rotulo"].strip()) <= 200 for p in ("origem", "destino"))
+            and all(abs(t[f"{p}_latitude"]) <= 90 for p in ("origem", "destino"))
+            and all(abs(t[f"{p}_longitude"]) <= 180 for p in ("origem", "destino"))
+            and all(t[c] == round(t[c], 3) for c in ("origem_latitude", "origem_longitude"))
+            and 0 <= t["distancia_m"] <= 500_000
+            and 0 <= t["duracao_s"] <= 604_800
+            and 1 <= len(t["geometria"]) <= 100_000
+            and re.fullmatch(r"[a-z][a-z0-9_]{0,39}", t["provedor"])
+        )
+        if not ok:
+            raise erro_db("22023", "Dados do trajeto no mapa inválidos.")
+
+    def obter_trajeto(self, requisicao_id: str) -> dict[str, Any] | None:
+        t = self.trajetos.get(requisicao_id)
+        return dict(t) if t else None
+
+    def resumo_trajeto(self, requisicao_id: str) -> dict[str, Any] | None:
+        t = self.trajetos.get(requisicao_id)
+        return {c: t[c] for c in CAMPOS_TRAJETO_RESUMO} if t else None
+
+    def _inserir_requisicao(self, dados: dict[str, Any]) -> Requisicao:
+        """Chamar com `self._lock`."""
+        if any(
+            r["veiculo_id"] == dados["veiculo_id"] and r["status"] in ESTADOS_ABERTOS
+            for r in self.requisicoes.values()
+        ):
+            raise VeiculoOcupado("Este veículo já possui uma requisição em aberto.")
+        rid = str(uuid.uuid4())
+        agora = datetime.now(UTC).isoformat()
+        req: Requisicao = {
+            "id": rid,
+            "status": "solicitada",
+            "autorizado_por": None,
+            "autorizado_em": None,
+            "saida_real_em": None,
+            "chegada_real_em": None,
+            "saida_registrada_por": None,
+            "chegada_registrada_por": None,
+            "cancelada_por": None,
+            "cancelada_em": None,
+            "km_saida": None,
+            "km_chegada": None,
+            "km_percorrido": None,
+            "motorista_id": None,
+            "motorista_alterado_por": None,  # coluna de transporte: o trigger sempre zera
+            "motivo": None,  # só negar/cancelar gravam (no mesmo update da transição)
+            "criado_em": agora,
+            "atualizado_em": agora,
+            **dados,
+        }
+        req["km_percorrido"] = self._km_percorrido(req)  # trigger: ignora valor do cliente
+        self.requisicoes[rid] = req
+        self.auditoria.append((rid, None, "solicitada"))
+        return dict(req)
 
     def obter_requisicao(self, requisicao_id: str) -> Requisicao | None:
         r = self.requisicoes.get(requisicao_id)

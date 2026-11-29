@@ -34,6 +34,22 @@ class Repositorio(Protocol):
         """Insere como `solicitada`. Levanta VeiculoOcupado se o índice parcial recusar."""
         ...
 
+    def criar_requisicao_com_trajeto(
+        self, dados: dict[str, Any], trajeto: dict[str, Any]
+    ) -> Requisicao:
+        """RPC atômica: requisição + linha de `requisicoes_trajetos`. Além dos erros da inserção,
+        AG047 (recurso desligado no meio do caminho) vira RecursoDesligado. Coordenadas e
+        geometria são dado sensível: nunca logar."""
+        ...
+
+    def obter_trajeto(self, requisicao_id: str) -> dict[str, Any] | None:
+        """Linha de `requisicoes_trajetos` (com coordenadas e geometria): só para o detalhe."""
+        ...
+
+    def resumo_trajeto(self, requisicao_id: str) -> dict[str, Any] | None:
+        """Só rótulos, distância, duração e provedor: coordenadas e geometria nem são lidas."""
+        ...
+
     def obter_requisicao(self, requisicao_id: str) -> Requisicao | None: ...
 
     def obter_requisicao_completa(self, requisicao_id: str) -> Requisicao | None:

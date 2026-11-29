@@ -9,10 +9,12 @@ from flask import Blueprint, g, jsonify, request
 from app.auth.decoradores import requer_auth
 from app.errors import RequisicaoInvalida
 from app.extensions import chave_usuario, deps, limiter
+from app.mapa.central import CentralMapa
 from app.services.calendario import ServicoCalendario
 from app.services.checklist import ServicoChecklist
 from app.services.foto_perfil import ServicoFotoPerfil
 from app.services.fotos_exibicao import FotosExibicao
+from app.services.mapa import ServicoMapa
 from app.services.motorista import ServicoMotorista
 from app.services.perfis import montar_eu
 from app.services.requisicoes import ServicoRequisicoes
@@ -33,6 +35,7 @@ def _req() -> ServicoRequisicoes:
         notificador=deps().notificador,
         fotos=_exibicao(),
         auth=deps().auth_admin,
+        mapa=ServicoMapa(deps().repo, deps().mapa or CentralMapa(None), deps().config),
     )
 
 
@@ -187,9 +190,22 @@ def desarquivar(requisicao_id: str) -> Any:
     return jsonify(_req().desarquivar(g.perfil, requisicao_id))
 
 
+def _limite_mapa() -> str:
+    cfg = deps().config
+    return f"{cfg.mapa_limite_usuario_minuto} per minute; {cfg.mapa_limite_usuario_dia} per day"
+
+
+def _sem_trajeto_mapa() -> bool:
+    corpo = request.get_json(silent=True)
+    return not isinstance(corpo, dict) or corpo.get("trajeto_mapa") is None
+
+
 @api.post("/requisicoes")
 @requer_auth("solicitante", "autorizador", "admin", "vigilante")
 @limiter.limit(_limite_escrita)
+# Com pontos do mapa a criação consulta o provedor: limite por usuário, em contador próprio (quem
+# gastou as consultas da tela ainda consegue solicitar).
+@limiter.limit(_limite_mapa, key_func=chave_usuario, exempt_when=_sem_trajeto_mapa)
 def criar_requisicao() -> Any:
     corpo = request.get_json(silent=True)
     return jsonify(_req().criar(g.perfil, corpo)), 201
@@ -200,6 +216,14 @@ def criar_requisicao() -> Any:
 def obter_requisicao(requisicao_id: str) -> Any:
     svc = _req()
     return jsonify(svc.apresentar(g.perfil, svc.obter(g.perfil, requisicao_id)))
+
+
+@api.get("/requisicoes/<requisicao_id>/trajeto-mapa")
+@requer_auth()  # quem pode ver a requisição; o service filtra por dono/papel (404)
+def obter_trajeto_mapa(requisicao_id: str) -> Any:
+    resposta = jsonify(_req().trajeto_mapa(g.perfil, requisicao_id))
+    resposta.headers["Cache-Control"] = "no-store"
+    return resposta
 
 
 def _acao(acao: str, requisicao_id: str, *, com_corpo: bool = False) -> Any:

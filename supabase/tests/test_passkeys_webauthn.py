@@ -675,5 +675,13 @@ def test_purgar_remove_so_vencidos_ha_mais_de_um_dia(u: uuid.UUID) -> None:
 # --- migration idempotente ----------------------------------------------------------------------
 def test_migration_idempotente() -> None:
     with h.reaplicando_migration() as c:
+        # A migration recria ck_auditoria_acao com a lista da EPOCA; linhas de acoes posteriores (outros
+        # testes no mesmo banco) a violariam. So dentro desta transacao, que termina em ROLLBACK.
+        c.execute("alter table public.auditoria disable trigger trg_auditoria_append_only")
+        c.execute(
+            "delete from public.auditoria where acao like 'trajeto_mapa_%' "
+            "or acao in ('dados_exportados', 'dados_importados', 'perfil_telefone_alterado')"
+        )
+        c.execute("alter table public.auditoria enable always trigger trg_auditoria_append_only")
         c.execute(MIGRATION)
         c.execute(MIGRATION)

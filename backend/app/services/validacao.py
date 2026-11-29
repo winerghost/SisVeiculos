@@ -15,6 +15,7 @@ CAMPOS_CRIACAO = {
     "unidade",
     "hora_saida",
     "trajeto",
+    "trajeto_mapa",  # recurso opcional: desligado, é ignorado (ver services/requisicoes.py)
     "observacao",
     "veiculo_id",
 }
@@ -92,7 +93,12 @@ def _data_hora(valor: Any) -> str:
     return em_utc.isoformat()
 
 
-def validar_criacao(corpo: Any) -> dict[str, Any]:
+def validar_trajeto_texto(corpo: dict[str, Any], *, obrigatorio: bool = True) -> str | None:
+    return _texto(corpo, "trajeto", MAX_TRAJETO, obrigatorio)
+
+
+def validar_criacao(corpo: Any, *, com_trajeto: bool = True) -> dict[str, Any]:
+    """`com_trajeto=False` (trajeto vem do mapa): o texto do cliente nem é lido; sai None."""
     if not isinstance(corpo, dict):
         raise RequisicaoInvalida("Envie um objeto JSON.")
     extras = sorted(set(corpo) - CAMPOS_CRIACAO)
@@ -105,7 +111,7 @@ def validar_criacao(corpo: Any) -> dict[str, Any]:
         "nome_solicitante": _texto(corpo, "nome_solicitante", MAX_NOME, True),
         "unidade": unidade,
         "hora_saida": _data_hora(corpo.get("hora_saida")),
-        "trajeto": _texto(corpo, "trajeto", MAX_TRAJETO, True),
+        "trajeto": validar_trajeto_texto(corpo) if com_trajeto else None,
         "observacao": _texto(corpo, "observacao", MAX_OBS, False, permitir_quebra=True),
         "veiculo_id": validar_uuid(corpo.get("veiculo_id"), "veiculo_id"),
     }

@@ -157,6 +157,22 @@ em lugar nenhum do evento (opção A1). O evento leva `contatos` e `resumo` como
 | `km_saida`, `km_chegada`, `km_percorrido` | recurso Quilometragem ligado | inteiros ou `null`; `km_percorrido` = `km_chegada - km_saida`, calculado pelo banco (trigger), preenchido na chegada |
 | `localizacao` | recurso Localização do motorista ligado e registrada no momento | linha de `localizacoes_viagem` do momento (coordenadas, precisão, quando, quem), com a mesma denylist por substring |
 | `checklist` | recurso Checklist ligado e registrado no momento | `{momento, combustivel, avarias, descricao_avarias, registrado_por {id,nome,telefone,email}, registrado_em, quantidade_fotos}` (sem caminhos nem URLs de fotos) |
+| `trajeto_mapa` | recurso Trajeto no mapa ligado e trajeto gravado na criação | `{origem, destino, distancia_m, duracao_s, provedor}` (ver abaixo) |
+
+### `trajeto_mapa` (exceção aprovada em 2026-11-29)
+
+| Chave | Conteúdo |
+|---|---|
+| `origem` | rótulo da origem gerado pelo servidor: rua, bairro e cidade, sem número do imóvel (ou o rótulo da sede) |
+| `destino` | rótulo do destino |
+| `distancia_m`, `duracao_s` | inteiros (metros e segundos), calculados pelo servidor |
+| `provedor` | nome do provedor de rota (ex.: `openrouteservice`) |
+
+Allowlist fixa (`CAMPOS_TRAJETO_WEBHOOK`): **nunca** coordenadas nem geometria desse recurso, que o
+backend nem lê para montar o bloco. Leitura best-effort: se falhar, a chave fica ausente, o evento
+segue e o log traz só `n8n: trajeto indisponivel evento=... (<tipo da exceção>)`. Requisição sem mapa
+(recurso desligado na criação ou mapa fora do ar) não tem a chave. O texto `trajeto` (em `resumo` e em
+`detalhes.requisicao`) já traz os rótulos, a distância e o tempo. Assinatura e cabeçalhos não mudaram.
 
 Recurso desligado => chave ausente. Regra: campo novo (coluna ou recurso) deve ser repassado aqui e
 coberto pelo teste de regressão `test_toda_chave_da_requisicao_vai_em_detalhes_menos_denylist`.
@@ -168,4 +184,4 @@ coberto pelo teste de regressão `test_toda_chave_da_requisicao_vai_em_detalhes_
 `backend/tests/test_telefone.py` (telefone e `contatos`), `backend/tests/test_webhook_resumo.py`
 (`resumo`), `backend/tests/test_webhook_motorista_cancelamento.py` (`cancelamento` e
 `requisicao.motorista_alterado`), `backend/tests/test_motivo.py` (`negacao.motivo` e
-`cancelamento.motivo`).
+`cancelamento.motivo`), `backend/tests/test_trajeto_mapa_requisicao.py` (`trajeto_mapa`).

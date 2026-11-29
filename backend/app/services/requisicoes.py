@@ -37,11 +37,22 @@ from app.services.horario_saida import (
     validar_hora_saida_nao_passada,
 )
 from app.services.localizacao import validar_localizacao
+from app.services.mapa import MSG_DESLIGADO as MSG_MAPA_DESLIGADO
+from app.services.mapa import (
+    MSG_ESCOLHER,
+    LocaisTrajeto,
+    ServicoMapa,
+    TrajetoTextoNecessario,
+    apresentar_trajeto,
+    conferir_trajeto_digitado,
+    validar_trajeto_mapa,
+)
 from app.services.validacao import (
     KM_LIMITE_CONFIRMACAO,
     _texto,
     validar_criacao,
     validar_km,
+    validar_trajeto_texto,
     validar_uuid,
 )
 
@@ -127,6 +138,7 @@ CATEGORIA_ACAO: dict[str, str] = {
     "ver_checklist": "consultar",
     "ver_localizacao": "consultar",
     "compartilhar_imagem": "consultar",
+    "ver_trajeto_mapa": "consultar",
     "arquivar": "organizar",
     "desarquivar": "organizar",
 }
@@ -219,6 +231,15 @@ def montar_resumo_webhook(req: Requisicao) -> dict[str, Any]:
         "trajeto": req["trajeto"],
     }
 
+
+# Bloco `detalhes.trajeto_mapa` do webhook: (chave enviada, coluna lida). Allowlist (D12).
+CAMPOS_TRAJETO_WEBHOOK = (
+    ("origem", "origem_rotulo"),
+    ("destino", "destino_rotulo"),
+    ("distancia_m", "distancia_m"),
+    ("duracao_s", "duracao_s"),
+    ("provedor", "provedor"),
+)
 
 ACOES_COM_DETALHES = frozenset({"registrar_saida", "registrar_chegada"})
 
@@ -398,8 +419,10 @@ class ServicoRequisicoes:
         fotos: FotosExibicao | None = None,
         relogio: Callable[[], datetime] | None = None,
         auth: AuthAdmin | None = None,
+        mapa: ServicoMapa | None = None,
     ) -> None:
         self._repo = repo
+        self._mapa = mapa  # trajeto no mapa; None = provedor não configurado
         self._auth = auth  # só para o e-mail de login no webhook n8n (best-effort)
         self._relogio: Callable[[], datetime] = relogio or (lambda: datetime.now(UTC))
         self._fotos = fotos
@@ -439,9 +462,12 @@ class ServicoRequisicoes:
         req: Requisicao,
         config: Configuracoes | None = None,
         arquivadas: set[str] | None = None,
+        *,
+        tem_trajeto: bool = False,
     ) -> list[str]:
         """Ações da requisição para este usuário. `arquivadas`: ids que ele já arquivou (lote);
-        None consulta o banco só para o caso necessário."""
+        None consulta o banco só para o caso necessário. `tem_trajeto`: recurso do mapa ligado e
+        trajeto gravado (só o detalhe informa; nunca nas listas)."""
         config = config or self._repo.ler_configuracoes()
         acoes = [a for a in TRANSICOES if self._pode(a, perfil, req, config)]
         if self._pode_atribuir(perfil, req, config):
@@ -454,6 +480,8 @@ class ServicoRequisicoes:
             # Quem chegou aqui já pode ver a requisição (filtro de dono/papel em `obter`/`listar`);
             # a imagem é gerada no aparelho só com o que a API já devolveu a este usuário.
             acoes.append("compartilhar_imagem")
+        if tem_trajeto:
+            acoes.append("ver_trajeto_mapa")
         if self._pode_arquivar(perfil, req, config):
             if arquivadas is None:
                 arquivadas = self._repo.ids_arquivados(perfil.id, {req["id"]})
@@ -574,10 +602,13 @@ class ServicoRequisicoes:
         return False
 
     def apresentar(self, perfil: Perfil, req: Requisicao) -> dict[str, Any]:
-        return self.apresentar_lote(perfil, [req])[0]
+        return self.apresentar_lote(perfil, [req], detalhe=True)[0]
 
-    def apresentar_lote(self, perfil: Perfil, reqs: list[Requisicao]) -> list[dict[str, Any]]:
-        """Acrescenta ações, histórico, nomes (só `perfis.nome`) e descrição do veículo."""
+    def apresentar_lote(
+        self, perfil: Perfil, reqs: list[Requisicao], *, detalhe: bool = False
+    ) -> list[dict[str, Any]]:
+        """Acrescenta ações, histórico, nomes (só `perfis.nome`) e descrição do veículo.
+        `detalhe`: uma requisição só (inclui a ação do mapa, fora das listas)."""
         staff = perfil.role in STAFF
         # Solicitante: só o próprio dono (e ele mesmo como ator) é consultado; nomes, fotos e ids
         # da equipe nem são buscados (minimização).
@@ -610,7 +641,13 @@ class ServicoRequisicoes:
                 "km_saida": r.get("km_saida"),
                 "km_chegada": r.get("km_chegada"),
                 "km_percorrido": r.get("km_percorrido"),
-                **self._acoes(perfil, r, config, arquivadas),
+                **self._acoes(
+                    perfil,
+                    r,
+                    config,
+                    arquivadas,
+                    tem_trajeto=detalhe and config.trajeto_mapa and self._tem_trajeto(r["id"]),
+                ),
                 # Preferência pessoal de quem consulta (false para quem não pode arquivar).
                 "arquivada": r["id"] in arquivadas,
                 # no_prazo | proximo (<= 10 min) | atrasado; null fora de solicitada/autorizada.
@@ -635,9 +672,15 @@ class ServicoRequisicoes:
         ]
 
     def _acoes(
-        self, perfil: Perfil, r: Requisicao, config: Configuracoes, arquivadas: set[str]
+        self,
+        perfil: Perfil,
+        r: Requisicao,
+        config: Configuracoes,
+        arquivadas: set[str],
+        *,
+        tem_trajeto: bool,
     ) -> dict[str, Any]:
-        acoes = self.acoes_permitidas(perfil, r, config, arquivadas)
+        acoes = self.acoes_permitidas(perfil, r, config, arquivadas, tem_trajeto=tem_trajeto)
         return {"acoes_permitidas": acoes, "grupos_acao": self.grupos_acao(perfil, acoes)}
 
     def _arquivadas_do_usuario(
@@ -855,7 +898,19 @@ class ServicoRequisicoes:
     def criar(self, perfil: Perfil, corpo: Any) -> dict[str, Any]:
         if perfil.role == "motorista":
             raise SemPermissao("Você não tem permissão para esta ação.")
-        dados = validar_criacao(corpo)
+        # Desligado: `trajeto_mapa` é ignorado e o texto é obrigatório. Ligado: ver abaixo.
+        mapa_ligado = self._repo.ler_configuracoes().trajeto_mapa
+        dados = validar_criacao(corpo, com_trajeto=not mapa_ligado)
+        locais: LocaisTrajeto | None = None
+        if mapa_ligado:
+            if corpo.get("trajeto_mapa") is not None:
+                locais = validar_trajeto_mapa(corpo["trajeto_mapa"])
+            elif self._mapa is None or self._mapa.texto_livre_permitido():
+                dados["trajeto"] = self._trajeto_descrito(corpo)  # D2: mapa fora do ar agora
+            else:
+                raise RequisicaoInvalida(
+                    MSG_ESCOLHER, "trajeto_mapa_obrigatorio", campo="trajeto_mapa"
+                )
         validar_hora_saida_nao_passada(dados["hora_saida"], self._relogio())  # antes do banco
         veiculo = self._repo.obter_veiculo(dados["veiculo_id"])
         if veiculo is None or not veiculo.get("ativo", True):
@@ -864,7 +919,7 @@ class ServicoRequisicoes:
         if self._repo.veiculo_ocupado(dados["veiculo_id"]):
             raise VeiculoOcupado(MSG_OCUPADO)
         dados["usuario_id"] = perfil.id  # sempre do JWT, nunca do body
-        criada = self._repo.inserir_requisicao(dados)
+        criada = self._inserir(perfil, corpo, dados, locais)
         # Só após o banco confirmar. n8n desligado: nada é montado (nem Admin API).
         if self._notificador.ativo:
             self._entregar(
@@ -874,6 +929,58 @@ class ServicoRequisicoes:
                 resumo=self._resumo_webhook(criada, "requisicao.criada"),
             )
         return self.apresentar(perfil, criada)
+
+    def _inserir(
+        self, perfil: Perfil, corpo: Any, dados: dict[str, Any], locais: LocaisTrajeto | None
+    ) -> Requisicao:
+        """Com pontos do mapa, o provedor só é chamado aqui (depois de toda a validação) e a
+        requisição nasce com o trajeto na mesma transação. Mapa indisponível (D2): vale o texto
+        do cliente, sem mapa."""
+        if locais is not None:
+            planejado = None if self._mapa is None else self._mapa.planejar(perfil, locais)
+            if planejado is not None:
+                return self._repo.criar_requisicao_com_trajeto(
+                    {**dados, "trajeto": planejado.texto}, planejado.colunas
+                )
+            dados = {**dados, "trajeto": self._trajeto_descrito(corpo)}
+        return self._repo.inserir_requisicao(dados)
+
+    @staticmethod
+    def _trajeto_descrito(corpo: dict[str, Any]) -> str:
+        texto = validar_trajeto_texto(corpo, obrigatorio=False)
+        if texto is None:
+            raise TrajetoTextoNecessario()
+        return conferir_trajeto_digitado(texto)
+
+    # -- trajeto no mapa ------------------------------------------------------------
+    def trajeto_mapa(self, perfil: Perfil, requisicao_id: str) -> dict[str, Any]:
+        """Mapa do detalhe: quem pode ver a requisição (anti-IDOR em `obter`) pode vê-lo."""
+        req = self.obter(perfil, requisicao_id)
+        if not self._repo.ler_configuracoes().trajeto_mapa:
+            raise RecursoDesligado(MSG_MAPA_DESLIGADO)
+        linha = self._repo.obter_trajeto(req["id"])
+        if linha is None:
+            raise NaoEncontrado("Esta requisição não tem trajeto no mapa.")
+        return apresentar_trajeto(linha)
+
+    def _tem_trajeto(self, requisicao_id: str) -> bool:
+        """Best-effort: falhou a leitura, a ação não aparece e a resposta segue (o banco pode já
+        ter gravado a criação ou a transição). Log: só o tipo da exceção."""
+        try:
+            return self._repo.resumo_trajeto(requisicao_id) is not None
+        except Exception as exc:  # noqa: BLE001 - nunca quebra a resposta
+            log.warning("trajeto_mapa: consulta indisponivel (%s)", type(exc).__name__)
+            return False
+
+    def _trajeto_webhook(self, requisicao_id: str, evento: str) -> dict[str, Any] | None:
+        """Bloco `trajeto_mapa` de saída/chegada por allowlist (exceção aprovada em 2026-11-29):
+        nunca coordenadas nem geometria. Best-effort: falhou, o bloco é omitido."""
+        try:
+            t = self._repo.resumo_trajeto(requisicao_id)
+            return None if t is None else {c: t[fonte] for c, fonte in CAMPOS_TRAJETO_WEBHOOK}
+        except Exception as exc:  # noqa: BLE001 - nunca quebra a ação
+            log.warning("n8n: trajeto indisponivel evento=%s (%s)", evento, type(exc).__name__)
+            return None
 
     def executar(
         self, acao: str, perfil: Perfil, requisicao_id: str, corpo: Any = None
@@ -1138,6 +1245,10 @@ class ServicoRequisicoes:
             )
             if loc is not None:
                 detalhes["localizacao"] = filtrar_denylist_webhook(loc)
+        if config.trajeto_mapa:
+            trajeto = self._trajeto_webhook(req["id"], EVENTO_POR_ACAO[acao])
+            if trajeto is not None:
+                detalhes["trajeto_mapa"] = trajeto
         if config.checklist and checklist is not None:
             detalhes["checklist"] = {
                 "momento": momento,

@@ -10,7 +10,7 @@ import pytest
 
 from app.config import Config
 from app.mapa.central import CentralMapa
-from app.mapa.provedores import ErroProvedorMapa, Ponto, Rota
+from app.mapa.provedores import Endereco, ErroProvedorMapa, Ponto, Rota
 from app.services.admin_configuracoes import MSG_MAPA_SEM_CHAVE
 from app.services.mapa import texto_distancia, texto_duracao
 from tests.fakes_mapa import GEOMETRIA, ProvedorMapaFalso
@@ -53,14 +53,51 @@ def test_buscar(client, h, prov):  # type: ignore[no-untyped-def]
     assert r.status_code == 200
     item = {"rotulo": "Fórum de Palmas", "latitude": -10.18, "longitude": -48.33}
     assert r.get_json() == {"itens": [item]}
-    assert prov.chamadas == [("buscar", "Fórum de Palmas", 5, 5.0)]
+    assert prov.chamadas == [("buscar", "Fórum de Palmas", 5, 5.0, None)]
     assert r.headers["Cache-Control"] == "no-store"
 
 
-@pytest.mark.parametrize("endereco", ["Quadra 103 Sul", None])
-def test_reverter(client, h, prov, endereco):  # type: ignore[no-untyped-def]
+def test_busca_com_foco_aproximado_no_cache_e_no_provedor(client, h, prov):  # type: ignore[no-untyped-def]
+    for foco in (
+        {"latitude": -10.18412, "longitude": -48.33371},
+        {"latitude": -10.18399, "longitude": -48.33001},  # igual a 2 casas
+        {"latitude": -10.25, "longitude": -48.33},
+        None,  # sem foco: o provedor usa a sede
+    ):
+        assert post(client, h, "buscar", {"q": "forum", "foco": foco}).status_code == 200
+    focos = [c[4] for c in prov.chamadas]
+    assert focos == [Ponto(-10.18, -48.33), Ponto(-10.25, -48.33), None]
+
+
+@pytest.mark.parametrize(
+    ("endereco", "rotulo"),
+    [
+        (Endereco("Alameda 5", "Quadra 104 Sul", "Palmas"), "Alameda 5, Quadra 104 Sul, Palmas"),
+        (Endereco("Quadra 104 Sul", "quadra 104 sul", "Palmas"), "Quadra 104 Sul, Palmas"),
+        (Endereco(None, "Plano Diretor Sul", "Palmas"), "Plano Diretor Sul, Palmas"),
+        (Endereco(None, None, "Palmas"), "Palmas"),
+        (Endereco("-10.18412, -48.33371", None, "Palmas"), "Palmas"),
+        (Endereco("-10.18412, -48.33371", None, None), None),
+        (None, None),
+    ],
+)
+def test_reverter(client, h, prov, endereco, rotulo):  # type: ignore[no-untyped-def]
     prov.endereco = endereco
-    assert post(client, h, "reverter").get_json() == {"rotulo": endereco}
+    assert post(client, h, "reverter").get_json() == {"rotulo": rotulo}
+
+
+def test_reverter_na_sede_usa_o_rotulo_dela(app, client, h, prov):  # type: ignore[no-untyped-def]
+    d = app.extensions["sisveiculos"]
+    d.config = replace(
+        d.config,
+        mapa_sede_rotulo="Sede da AGU",
+        mapa_sede_lat="-10.18412",
+        mapa_sede_lon="-48.33371",
+    )
+    assert post(client, h, "reverter").get_json() == {"rotulo": "Sede da AGU"}
+    assert prov.chamadas == []
+    perto = {"latitude": -10.18414, "longitude": -48.33371}  # igual a 3 casas, mas não é a sede
+    assert post(client, h, "reverter", perto).get_json()["rotulo"].startswith("Alameda 5")
 
 
 def test_rota(client, h, prov):  # type: ignore[no-untyped-def]
@@ -73,10 +110,8 @@ def test_rota(client, h, prov):  # type: ignore[no-untyped-def]
         "duracao_texto": "25 min",
         "geometria": GEOMETRIA,
     }
-    # só coordenadas chegam ao provedor (nem rótulo, nem usuário)
-    assert prov.chamadas == [
-        ("rota", Ponto(-10.18412, -48.33371), Ponto(-10.24915, -48.32428), 8.0)
-    ]
+    # só coordenadas chegam ao provedor (nem rótulo, nem usuário), com a origem aproximada
+    assert prov.chamadas == [("rota", Ponto(-10.184, -48.334), Ponto(-10.24915, -48.32428), 8.0)]
 
 
 def test_cache_compartilhado_entre_usuarios(client, auth, repo, h, prov):  # type: ignore[no-untyped-def]
@@ -112,6 +147,7 @@ def test_config_sem_sede(client, h, prov):  # type: ignore[no-untyped-def]
             "rotulo_max": 150,
             "distancia_max_km": 500,
         },
+        "texto_livre_permitido": False,
     }
 
 
@@ -225,6 +261,10 @@ def test_get_nao_aceito(client, h, prov, rota):  # type: ignore[no-untyped-def]
         ("buscar", {"q": 123}),
         ("buscar", {"q": None}),
         ("buscar", {"q": "‮\u0000\u0007"}),
+        ("buscar", {"q": "forum", "foco": "x"}),
+        ("buscar", {"q": "forum", "foco": {"latitude": -10}}),
+        ("buscar", {"q": "forum", "foco": {"latitude": 91, "longitude": 0}}),
+        ("buscar", {"q": "forum", "foco": {"latitude": 0, "longitude": 0, "precisao": 1}}),
         ("reverter", {"latitude": -10}),
         ("reverter", {"latitude": 90.1, "longitude": 0}),
         ("reverter", {"latitude": 0, "longitude": -180.1}),
@@ -374,7 +414,8 @@ def test_nada_sensivel_nos_logs(client, h, prov, caplog):  # type: ignore[no-unt
     with caplog.at_level(logging.DEBUG):
         for erro in (None, ErroProvedorMapa("http"), RuntimeError("ECO -10.18412 termosecreto")):
             prov.erro = erro
-            post(client, h, "buscar", {"q": "termosecreto" + str(type(erro).__name__)})
+            foco = {"latitude": -10.18412, "longitude": -48.33371}
+            post(client, h, "buscar", {"q": f"termosecreto{type(erro).__name__}", "foco": foco})
             post(client, h, "reverter")
             post(client, h, "rota")
             post(client, h, "reverter", {"latitude": 99.18412, "longitude": -48.33371})

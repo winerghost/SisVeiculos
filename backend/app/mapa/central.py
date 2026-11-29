@@ -19,10 +19,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from typing import Any
 
+from app.cache import CacheTTL
 from app.errors import ErroApi
 from app.ia.circuito import Circuito
-from app.mapa.provedores import ErroProvedorMapa, Lugar, Ponto, ProvedorMapa, Rota
-from app.saudacao.servico import CacheTTL
+from app.mapa.provedores import Endereco, ErroProvedorMapa, Lugar, Ponto, ProvedorMapa, Rota
 
 log = logging.getLogger(__name__)
 
@@ -34,9 +34,28 @@ TTL_CACHE_S = 600.0
 MAX_CACHE = 128  # por tipo
 CIRCUITO_FALHAS = 3
 CIRCUITO_ABERTURA_S = 60.0
-CASAS_ROTA, CASAS_REVERSO = 5, 4
+CASAS_ROTA, CASAS_REVERSO, CASAS_FOCO = 5, 4, 2
+# D2: motivos de falha da PRÓPRIA chamada em que quem enviou `trajeto_mapa` pode usar o trajeto de
+# texto. Ficam de fora ocupado, em curso, consulta recusada, sem rota e o tipo "interno". Sem
+# `trajeto_mapa` vale só `CentralMapa.indisponivel()`.
+MOTIVOS_TEXTO_LIVRE = frozenset(
+    {
+        "rede",
+        "timeout",
+        "http",
+        "status",
+        "formato",
+        "executor",
+        "auth",
+        "limite",
+        "teto",
+        "disjuntor",
+        "nao_configurado",
+    }
+)
 # Falhas do provedor que contam no disjuntor; as demais dependem da entrada ou são internas.
-FALHAS_DISJUNTOR = frozenset({"rede", "timeout", "http", "auth", "limite", "formato"})
+# "status": código inesperado (ex.: 410 de host removido).
+FALHAS_DISJUNTOR = frozenset({"rede", "timeout", "http", "auth", "limite", "formato", "status"})
 
 MSG_RECUSADA = (
     "O serviço de mapa não aceitou esta consulta. Revise o texto ou os pontos escolhidos."
@@ -50,8 +69,9 @@ MSG_SEM_ROTA = "Não foi possível traçar uma rota entre os pontos escolhidos."
 class MapaIndisponivel(ErroApi):
     status, codigo = 503, "mapa_indisponivel"
 
-    def __init__(self) -> None:
+    def __init__(self, motivo: str) -> None:
         super().__init__(MSG_INDISPONIVEL)
+        self.motivo = motivo  # tipo fixo, só para o servidor decidir (não vai na resposta)
 
 
 class MapaOcupado(ErroApi):
@@ -116,6 +136,11 @@ class CotaDiaria:
                 return False
             self._usados[tipo] = usados + 1
             return True
+
+    def esgotada(self, tipo: str) -> bool:
+        with self._lock:
+            self._virar_dia()
+            return self._usados.get(tipo, 0) >= self._tetos.get(tipo, TETO_DIARIO_PADRAO)
 
     def devolver(self, tipo: str) -> None:
         """Só quando a chamada não chegou a sair (disjuntor aberto ou falha do executor)."""
@@ -183,20 +208,37 @@ class CentralMapa:
     def configurado(self) -> bool:
         return self._provedor is not None
 
+    @property
+    def nome_provedor(self) -> str:
+        if self._provedor is None:
+            raise MapaIndisponivel("nao_configurado")
+        return self._provedor.nome
+
+    def indisponivel(self) -> bool:
+        """D2 para quem cria sem `trajeto_mapa`: sem provedor configurado, teto do dia esgotado ou
+        disjuntor aberto em alguma operação. Uma falha isolada não basta. Não chama o provedor."""
+        if self._provedor is None:
+            return True
+        return any(self._circuitos[t].aberto or self._cota.esgotada(t) for t in TIPOS)
+
     def limpar_cache(self) -> None:
         for cache in self._caches.values():
             cache.limpar()
 
     # -- operações (as chaves do cache nunca levam o usuário; ele só serve à trava) ------------
-    def buscar(self, texto: str, limite: int, *, usuario: str | None = None) -> tuple[Lugar, ...]:
+    def buscar(
+        self, texto: str, limite: int, *, foco: Ponto | None = None, usuario: str | None = None
+    ) -> tuple[Lugar, ...]:
+        # O foco (posição da pessoa) sai sempre aproximado: no cache e no provedor.
+        perto = None if foco is None else arredondar(foco, CASAS_FOCO)
         return self._obter(
             "buscar",
-            (texto.casefold(), limite),
-            lambda p, prazo: p.buscar(texto, limite=limite, prazo=prazo),
+            (texto.casefold(), limite, perto),
+            lambda p, prazo: p.buscar(texto, limite=limite, prazo=prazo, foco=perto),
             usuario,
         )
 
-    def reverter(self, ponto: Ponto, *, usuario: str | None = None) -> str | None:
+    def reverter(self, ponto: Ponto, *, usuario: str | None = None) -> Endereco | None:
         alvo = arredondar(ponto, CASAS_REVERSO)
         return self._obter(
             "reverter", alvo, lambda p, prazo: p.reverter(alvo, prazo=prazo), usuario
@@ -216,7 +258,7 @@ class CentralMapa:
     ) -> Any:
         provedor = self._provedor
         if provedor is None:
-            raise MapaIndisponivel()
+            raise MapaIndisponivel("nao_configurado")
         prazo = self._prazos[tipo]
         # Falha levanta dentro de `_chamar`: erro nunca entra no cache.
         return self._caches[tipo].obter(
@@ -247,10 +289,10 @@ class CentralMapa:
         try:
             if not self._cota.consumir(tipo):
                 log.warning("mapa_teto_diario operacao=%s", tipo)
-                raise MapaIndisponivel()
+                raise MapaIndisponivel("teto")
             if not circuito.permite():
                 self._cota.devolver(tipo)
-                raise MapaIndisponivel()
+                raise MapaIndisponivel("disjuntor")
             try:
                 futuro = self._executor.submit(self._executar, tipo, prazo, fn, chamada)
             except Exception:
@@ -262,7 +304,7 @@ class CentralMapa:
                 else:
                     entregue = True
                 log.warning("mapa_falha operacao=%s motivo=executor", tipo)
-                raise MapaIndisponivel() from None
+                raise MapaIndisponivel("executor") from None
             entregue = True  # daqui em diante quem devolve a vaga é `_executar`
         finally:
             if not entregue:
@@ -280,7 +322,7 @@ class CentralMapa:
                 raise ConsultaRecusada() from None
             motivo = e.tipo
         log.warning("mapa_falha operacao=%s motivo=%s", tipo, motivo)
-        raise MapaIndisponivel()
+        raise MapaIndisponivel(motivo)
 
     def _executar(self, tipo: str, prazo: float, fn: Callable[[], Any], chamada: _Chamada) -> Any:
         if not chamada.assumir():  # o submit falhou e o chamador já desistiu

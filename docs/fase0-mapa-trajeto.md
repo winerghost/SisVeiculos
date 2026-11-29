@@ -38,6 +38,22 @@ Base: `docs/prompt-claude-code-mapa-trajeto.md` e `docs/plano-mapa-trajeto.md`.
 | D12 | Exceção do n8n no CLAUDE.md | A especificação pede registrar "só depois"; sem aprovação antes, a Fase 3 viola a regra permanente | Aprovar antes da Fase 3 |
 | D13 | Selo "Novo" e caixa de aviso do mockup 84 | A API não tem esses campos | Sem selo; aviso dentro da descrição |
 
+**D14 (pedido do dono em 29/11/2026, substitui a origem padrão do prompt): a origem vem automaticamente da posição
+do celular.** Vale para a Fase 4: leitura única (sem rastreamento) ao escolher o trajeto, rótulo obtido por
+`POST /api/mapa/reverter`, sempre editável. Permissão negada, sem sinal ou posição imprecisa: o usuário busca o
+endereço (a sede, se configurada, é só reserva; `MAPA_SEDE_*` passa a ser opcional). A busca deve passar a usar a
+posição como foco (ajuste no backend). LGPD: a posição da pessoa, que pode ser a residência, vai à HeiGIT e fica
+na requisição; incluir no parecer (D1) e na decisão D4.
+
+**Respostas do dono (29/11/2026):** D3: vigilante e motorista podem ver o mapa. D4: sim, com a origem gravada só
+como rua e bairro, sem número, e com as coordenadas aproximadas (3 casas, cerca de 110 m) antes do cálculo da
+rota. D12: exceção do n8n aprovada e registrada no `CLAUDE.md`.
+
+**Fase 3 (29/11/2026).** Implementada, sem commit. A origem é gravada como rua, bairro e cidade. Antes de ligar a
+flag: conferir em produção, após o `db push`, `select jobname, schedule, active from cron.job` (o job
+`expurgar-trajetos` precisa estar ativo, ou o prazo de 12 meses não é cumprido) e `cron.job_run_details`; decidir se
+o **destino** residencial também deve ser aproximado (hoje é exato, com o nome completo do local).
+
 ## 3. Plano ajustado por fase
 
 **Antes da Fase 1:** D8 e o texto corrigido da flag; D1 pode correr em paralelo.

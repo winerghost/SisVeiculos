@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -59,6 +60,16 @@ class Lugar:
 
 
 @dataclass(frozen=True)
+class Endereco:
+    """Endereço do reverso, só com campos estruturados: nunca o número do imóvel nem o nome de
+    estabelecimento. Número que faz parte do nome da via ou do bairro (ex.: Quadra 104 Sul) fica."""
+
+    rua: str | None = field(default=None, repr=False)
+    bairro: str | None = field(default=None, repr=False)
+    cidade: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
 class Rota:
     distancia_m: int
     duracao_s: int
@@ -70,9 +81,11 @@ class ProvedorMapa(Protocol):
 
     nome: str
 
-    def buscar(self, texto: str, *, limite: int, prazo: float) -> tuple[Lugar, ...]: ...
+    def buscar(
+        self, texto: str, *, limite: int, prazo: float, foco: Ponto | None = None
+    ) -> tuple[Lugar, ...]: ...
 
-    def reverter(self, ponto: Ponto, *, prazo: float) -> str | None: ...
+    def reverter(self, ponto: Ponto, *, prazo: float) -> Endereco | None: ...
 
     def rota(self, origem: Ponto, destino: Ponto, *, prazo: float) -> Rota: ...
 
@@ -100,9 +113,28 @@ def limpar_rotulo(valor: Any) -> str | None:
     """Rótulo em uma linha, sem controles nem '<'/'>', com tamanho limitado; None se vazio."""
     if not isinstance(valor, str):
         return None
-    texto = limpar_texto(" ".join(valor[: MAX_ROTULO * 8].split()))
+    texto = limpar_texto(" ".join(valor[: MAX_ROTULO * 8].split())).translate(_MENOS)
     texto = " ".join(texto.replace("<", "").replace(">", "").split())
     return texto[:MAX_ROTULO].rstrip() or None
+
+
+# Sinais Unicode de menos viram hífen (o travessão de nomes fica).
+_MENOS = str.maketrans({"−": "-", "﹣": "-", "－": "-"})
+
+# Espelha os CHECKs de rótulo de `requisicoes_trajetos` (mudou um, mude o outro). Nenhuma
+# alternativa depende do sinal, então o menos (ASCII ou Unicode) não muda o resultado.
+_COORDENADAS = re.compile(
+    r"\d[.,]\d{3,}.*\d[.,]\d{3,}"  # dois decimais com 3+ casas, com qualquer coisa entre eles
+    r"|\d[.,]\d+\s*(?:[°º˚]|graus?)"  # decimal seguido de grau
+    r"|\d{1,3}\s*[°º˚]\s*\d{1,2}\s*['’′]"  # graus e minutos
+    r"|://|www[.]|geo:[-+]?\d|[a-z0-9][.](?:com|br|org|net|app|co|gl|link)[/?]",  # URL
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def tem_coordenadas(texto: str) -> bool:
+    """Coordenadas ou URL (link de mapa costuma levar as coordenadas)."""
+    return _COORDENADAS.search(texto.translate(_MENOS)) is not None
 
 
 def geometria_valida(geometria: Any) -> bool:
@@ -163,22 +195,38 @@ class ProvedorOpenRouteService:
     def __repr__(self) -> str:  # nunca expõe a chave
         return "ProvedorOpenRouteService()"
 
-    def buscar(self, texto: str, *, limite: int, prazo: float) -> tuple[Lugar, ...]:
+    def buscar(
+        self, texto: str, *, limite: int, prazo: float, foco: Ponto | None = None
+    ) -> tuple[Lugar, ...]:
         params: dict[str, str] = {"text": texto, "boundary.country": "BR", "size": str(limite)}
-        if self._foco is not None:
-            params["focus.point.lat"] = str(self._foco.latitude)
-            params["focus.point.lon"] = str(self._foco.longitude)
+        foco = foco or self._foco  # sem foco na consulta: a sede, se configurada
+        if foco is not None:
+            params["focus.point.lat"] = str(foco.latitude)
+            params["focus.point.lon"] = str(foco.longitude)
         return self._lugares(self._enviar("GET", URL_BUSCA, prazo, params=params))[:limite]
 
-    def reverter(self, ponto: Ponto, *, prazo: float) -> str | None:
+    def reverter(self, ponto: Ponto, *, prazo: float) -> Endereco | None:
         params = {
             "point.lat": str(ponto.latitude),
             "point.lon": str(ponto.longitude),
             "boundary.country": "BR",
             "size": "1",
         }
-        lugares = self._lugares(self._enviar("GET", URL_REVERSO, prazo, params=params))
-        return lugares[0].rotulo if lugares else None
+        itens = self._itens(self._enviar("GET", URL_REVERSO, prazo, params=params))
+        props = itens[0].get("properties") if itens and isinstance(itens[0], dict) else None
+        if not isinstance(props, dict):
+            return None
+
+        def campo(*nomes: str) -> str | None:
+            return next((r for r in (limpar_rotulo(props.get(n)) for n in nomes) if r), None)
+
+        # `name` só vale na camada de vias: nas demais é endereço com número ou estabelecimento.
+        # `label` e `housenumber` nunca são lidos (D4).
+        rua = campo("street") or (campo("name") if props.get("layer") == "street" else None)
+        endereco = Endereco(
+            rua, campo("neighbourhood", "borough"), campo("locality", "localadmin", "county")
+        )
+        return None if endereco == Endereco() else endereco
 
     def rota(self, origem: Ponto, destino: Ponto, *, prazo: float) -> Rota:
         corpo = {
@@ -214,12 +262,15 @@ class ProvedorOpenRouteService:
         return Rota(round(distancia), round(duracao), geometria)
 
     @staticmethod
-    def _lugares(dados: dict[str, Any]) -> tuple[Lugar, ...]:
+    def _itens(dados: dict[str, Any]) -> list[Any]:
         itens = dados.get("features")
         if not isinstance(itens, list):
             raise ErroProvedorMapa("formato")
+        return itens[:50]
+
+    def _lugares(self, dados: dict[str, Any]) -> tuple[Lugar, ...]:
         lugares: list[Lugar] = []
-        for item in itens[:50]:
+        for item in self._itens(dados):
             try:
                 lon, lat = item["geometry"]["coordinates"][:2]
                 rotulo = limpar_rotulo(item["properties"]["label"])

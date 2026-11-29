@@ -24,7 +24,15 @@ pytestmark = [
 ]
 
 NEGADO = "42501"  # insufficient_privilege
-TABELAS = ["perfis", "veiculos", "requisicoes", "auditoria", "configuracoes", "convites"]
+TABELAS = [
+    "perfis",
+    "veiculos",
+    "requisicoes",
+    "auditoria",
+    "configuracoes",
+    "convites",
+    "requisicoes_trajetos",
+]
 
 
 @dataclass

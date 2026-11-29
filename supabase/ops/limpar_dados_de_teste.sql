@@ -11,9 +11,9 @@
 --   2. Para apagar de verdade, mude SOMENTE os parametros marcados abaixo e rode de novo, no MESMO
 --      modo do ensaio (v_manter_usuarios e v_apagar_auditoria iguais): o total muda com o modo.
 --
--- CLASSIFICACAO DAS 21 TABELAS DE public (tabela fora desta lista => recusa LD004)
+-- CLASSIFICACAO DAS 22 TABELAS DE public (tabela fora desta lista => recusa LD004)
 --   SEMPRE APAGADAS (dado operacional): checklist_fotos, checklists, notificacoes, localizacoes_viagem,
---     requisicoes_arquivadas, requisicoes, acessos_login, envios_email, ia_uso, desafios_webauthn,
+--     requisicoes_trajetos, requisicoes_arquivadas, requisicoes, acessos_login, envios_email, ia_uso, desafios_webauthn,
 --     reautenticacoes_webauthn.
 --   AUDITORIA: apagada por padrao (v_apagar_auditoria = true); fica so a linha desta limpeza
 --     (acao_administrativa / limpeza_pre_lancamento, so contagens, sem dados pessoais).
@@ -43,7 +43,7 @@
 --   As posicoes nas listas abaixo sao CALCULADAS (array_position); listas de tamanhos diferentes ou fora
 --   da ordem das FKs (auditoria antes de perfis antes de auth.users) recusam (LD004).
 --   PRE-REQUISITO: todas as migrations aplicadas (db push), inclusive 20261127120000 (km_percorrido) e
---   20261128120000/120100/120200 (telefone). Sem elas o script recusa (LD004).
+--   20261128120000/120100/120200 (telefone) e 20261211120000/120100/120200 (trajeto no mapa). Sem elas o script recusa (LD004).
 --
 -- ANTES DE RODAR (ensaio ou real): deixe o sistema PARADO (na VPS: `docker compose stop backend`;
 --   depois `docker compose start backend`). Nao ha LOCK TABLE: o lock vem do ALTER TABLE ...
@@ -108,24 +108,25 @@ declare
   -- auditoria vem antes de perfis (auditoria.ator_id -> perfis); perfis antes de auth.users (perfis.id -> auth.users).
   v_esquemas  text[] := array['public', 'public', 'public', 'public', 'public', 'public', 'public', 'public',
                               'public', 'public', 'public', 'public', 'public', 'public', 'public', 'public',
-                              'public', 'auth'];
+                              'public', 'public', 'auth'];
   v_tabelas   text[] := array['checklist_fotos', 'checklists', 'notificacoes', 'localizacoes_viagem',
-                              'requisicoes_arquivadas', 'requisicoes', 'acessos_login', 'envios_email',
+                              'requisicoes_trajetos', 'requisicoes_arquivadas', 'requisicoes', 'acessos_login', 'envios_email',
                               'ia_uso', 'desafios_webauthn', 'reautenticacoes_webauthn',
                               'convites', 'perfil_fotos', 'push_inscricoes', 'credenciais_webauthn',
                               'auditoria', 'perfis', 'users'];
   v_gatilhos  text[] := array['trg_checklist_fotos_imutavel', 'trg_checklists_imutavel',
                               'trg_notificacoes_proteger', 'trg_localizacoes_viagem_imutavel',
-                              '', 'trg_requisicoes_sem_delete', 'trg_acessos_login_imutavel',
+                              'trg_requisicoes_trajetos_imutavel', '',
+                              'trg_requisicoes_sem_delete', 'trg_acessos_login_imutavel',
                               'trg_envios_email_sem_delete', 'trg_ia_uso_imutavel',
                               'trg_desafios_webauthn_proteger', 'trg_reautenticacoes_webauthn_proteger',
                               'trg_convites_sem_delete', 'trg_perfil_fotos_sem_delete',
                               'trg_push_inscricoes_proteger', 'trg_credenciais_webauthn_proteger',
                               'trg_auditoria_append_only', 'trg_perfis_sem_delete', ''];
-  v_filtros   text[] := array['', '', '', '', '', '', '', '', '', '', '',
+  v_filtros   text[] := array['', '', '', '', '', '', '', '', '', '', '', '',
                               '', 'usuario_id', 'usuario_id', 'usuario_id', '', 'id', 'id'];
   v_grupos    text[] := array['sempre', 'sempre', 'sempre', 'sempre', 'sempre', 'sempre', 'sempre', 'sempre',
-                              'sempre', 'sempre', 'sempre', 'contas', 'contas', 'contas', 'contas',
+                              'sempre', 'sempre', 'sempre', 'sempre', 'contas', 'contas', 'contas', 'contas',
                               'auditoria', 'contas', 'contas'];
   v_mantidas  text[] := array['veiculos', 'configuracoes', 'ia_configuracoes', 'saudacoes'];
   -- Posicoes CALCULADAS no inicio (array_position), nunca escritas a mao.
@@ -279,7 +280,9 @@ begin
   -- Migrations que precisam estar aplicadas ANTES (marcas que cada uma deixa no banco):
   --   20261114120000 'localizacao_expurgada' em ck_auditoria_acao (e 'acao_administrativa', usada no registro);
   --   20261127120000 requisicoes.km_percorrido; 20261128120000 perfis.telefone + 'perfil_telefone_alterado';
-  --   20261128120100 convites.telefone; 20261128120200 convites_auditar com 'telefone_informado'.
+  --   20261128120100 convites.telefone; 20261128120200 convites_auditar com 'telefone_informado';
+  --   20261211120100 RPC criar_requisicao_com_trajeto; 20261211120200 expurgo e gatilho de protecao dos
+  --   trajetos (a 20261211120000 e conferida pela propria tabela requisicoes_trajetos).
   select pg_get_constraintdef(k.oid) into v_texto from pg_constraint k
    where k.conrelid = 'public.auditoria'::regclass and k.conname = 'ck_auditoria_acao';
   if v_texto is null or position('''localizacao_expurgada''' in v_texto) = 0
@@ -304,6 +307,20 @@ begin
                   where s.nspname = 'public' and p.proname = 'convites_auditar'
                     and position('telefone_informado' in p.prosrc) > 0) then
     raise exception 'ESTRUTURA INESPERADA: a migration 20261128120200 (expurgo do telefone do convite) nao foi aplicada. Rode o db push antes. Nada foi apagado.'
+      using errcode = 'LD004';
+  end if;
+
+  if not exists (select 1 from pg_proc p join pg_namespace s on s.oid = p.pronamespace
+                  where s.nspname = 'public' and p.proname = 'criar_requisicao_com_trajeto') then
+    raise exception 'ESTRUTURA INESPERADA: a migration 20261211120100 (RPC criar_requisicao_com_trajeto) nao foi aplicada. Rode o db push antes. Nada foi apagado.'
+      using errcode = 'LD004';
+  end if;
+  if to_regprocedure('public.expurgar_trajetos_vencidos()') is null
+     or not exists (select 1 from pg_trigger
+                     where tgrelid = 'public.requisicoes_trajetos'::regclass
+                       and tgname = 'trg_requisicoes_trajetos_imutavel' and not tgisinternal
+                       and tgfoid = to_regprocedure('public.requisicoes_trajetos_proteger()')) then
+    raise exception 'ESTRUTURA INESPERADA: a migration 20261211120200 (expurgo e protecao dos trajetos) nao foi aplicada. Rode o db push antes. Nada foi apagado.'
       using errcode = 'LD004';
   end if;
 

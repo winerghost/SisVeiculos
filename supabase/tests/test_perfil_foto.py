@@ -623,7 +623,8 @@ def test_ck_auditoria_preserva_valores_antigos_e_inclui_os_novos() -> None:
     acoes = set(re.findall(r"'([a-z_]+)'::text", defs["ck_auditoria_acao"]))
     assert len(acoes) >= 24
     for v in ("motorista_designado", "localizacao_registrada", "localizacao_lida",
-              "localizacao_expurgada", "saudacao_excluida"):
+              "localizacao_expurgada", "saudacao_excluida",
+              "trajeto_mapa_registrado", "trajeto_mapa_expurgado"):
         assert v in acoes, v
     assert len(set(re.findall(r"'([a-z_]+)'::text", defs["ck_auditoria_tabela"]))) == 9
     for v in (*ACOES_ANTIGAS, "foto_perfil_alterada", "foto_perfil_removida",

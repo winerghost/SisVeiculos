@@ -428,6 +428,11 @@ def test_migrations_sao_idempotentes() -> None:
     admin = h.criar_usuario("admin-tel", "admin")
     alvo = h.criar_usuario("alvo-tel")
     with h.reaplicando_migration() as c:
+        # A 20261128120000 recria ck_auditoria_acao com a lista da EPOCA; linhas de acoes posteriores a
+        # violariam. So dentro desta transacao, que termina em ROLLBACK: nada persiste.
+        c.execute("alter table public.auditoria disable trigger trg_auditoria_append_only")
+        c.execute("delete from public.auditoria where acao like 'trajeto_mapa_%'")
+        c.execute("alter table public.auditoria enable always trigger trg_auditoria_append_only")
         for _ in range(2):
             for sql in sqls:
                 c.execute(sql)

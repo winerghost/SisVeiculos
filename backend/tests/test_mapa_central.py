@@ -13,6 +13,7 @@ from app.mapa.central import (
     CIRCUITO_ABERTURA_S,
     CIRCUITO_FALHAS,
     MAX_CACHE,
+    MOTIVOS_TEXTO_LIVRE,
     TTL_CACHE_S,
     CentralMapa,
     ConsultaEmCurso,
@@ -203,9 +204,7 @@ def test_sem_rota_e_422_e_nao_abre_o_disjuntor(prov: ProvedorMapaFalso) -> None:
     assert central.rota(A, B) == prov.resposta_rota
 
 
-@pytest.mark.parametrize(
-    "erro", [ErroProvedorMapa("recusada"), ErroProvedorMapa("status"), RuntimeError("ECO")]
-)
+@pytest.mark.parametrize("erro", [ErroProvedorMapa("recusada"), RuntimeError("ECO")])
 def test_entradas_ruins_e_erros_internos_nao_abrem_o_disjuntor(
     prov: ProvedorMapaFalso, erro: Exception
 ) -> None:
@@ -221,7 +220,7 @@ def test_entradas_ruins_e_erros_internos_nao_abrem_o_disjuntor(
     assert central.buscar("bom", 5) == prov.lugares
 
 
-@pytest.mark.parametrize("tipo", ["rede", "timeout", "http", "auth", "limite", "formato"])
+@pytest.mark.parametrize("tipo", ["rede", "timeout", "http", "auth", "limite", "formato", "status"])
 def test_falhas_do_provedor_abrem_o_disjuntor(prov: ProvedorMapaFalso, tipo: str) -> None:
     central = CentralMapa(prov)
     prov.erro = ErroProvedorMapa(tipo)
@@ -258,6 +257,58 @@ def test_timeout_do_chamador_conta_uma_vez_e_na_hora(prov: ProvedorMapaFalso) ->
     for _ in range(CIRCUITO_FALHAS):
         assert central._vagas.acquire(timeout=5)
     assert circuito._falhas == CIRCUITO_FALHAS and circuito.aberto
+
+
+# ------------------------------------------------------------------ indisponibilidade (D2)
+@pytest.mark.parametrize("tipo", ["rede", "timeout", "http", "auth", "limite", "status", "formato"])
+def test_so_o_disjuntor_aberto_constata_indisponibilidade(
+    prov: ProvedorMapaFalso, tipo: str
+) -> None:
+    rel = Relogio()
+    central = CentralMapa(prov, relogio=rel)
+    prov.erro = ErroProvedorMapa(tipo)
+    for _ in range(CIRCUITO_FALHAS):
+        assert central.indisponivel() is False  # falha isolada não basta
+        with pytest.raises(MapaIndisponivel) as e:
+            central.rota(A, B)
+        assert e.value.motivo == tipo and tipo in MOTIVOS_TEXTO_LIVRE
+    assert central.indisponivel() is True
+    rel.t += CIRCUITO_ABERTURA_S + 1
+    assert central.indisponivel() is False
+
+
+def test_sucesso_de_outra_operacao_nao_encerra_a_indisponibilidade(
+    prov: ProvedorMapaFalso,
+) -> None:
+    central = CentralMapa(prov)
+    _abrir(central, prov)
+    central.rota(A, B)
+    assert central.indisponivel() is True
+
+
+@pytest.mark.parametrize("tipo", ["sem_rota", "recusada", "interno"])
+def test_outras_falhas_nao_constatam_indisponibilidade(prov: ProvedorMapaFalso, tipo: str) -> None:
+    central = CentralMapa(prov)
+    prov.erro = ErroProvedorMapa(tipo)
+    for _ in range(CIRCUITO_FALHAS + 1):
+        with pytest.raises((MapaIndisponivel, RotaNaoEncontrada, ConsultaRecusada)):
+            central.rota(A, B)
+    assert central.indisponivel() is False
+
+
+def test_indisponivel_sem_provedor_com_teto_ou_disjuntor(prov: ProvedorMapaFalso) -> None:
+    assert CentralMapa(None).indisponivel() is True
+    central = CentralMapa(prov, tetos={"rota": 1})
+    central.rota(A, B)
+    assert central.indisponivel() is True
+    with pytest.raises(MapaIndisponivel) as e:
+        central.rota(B, A)
+    assert e.value.motivo == "teto"
+    central = CentralMapa(prov)
+    _abrir(central, prov)
+    with pytest.raises(MapaIndisponivel) as e:
+        central.buscar("outro", 5)
+    assert e.value.motivo == "disjuntor" and central.indisponivel() is True
 
 
 # ------------------------------------------------------------------ falha do executor

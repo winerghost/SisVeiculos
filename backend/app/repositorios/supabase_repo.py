@@ -170,6 +170,36 @@ def _expr_janela_calendario(inicio: str, fim: str) -> str:
     )
 
 
+# RPC `criar_requisicao_com_trajeto` (parâmetros `p_<nome>`) e tabela `requisicoes_trajetos`.
+CAMPOS_REQ_RPC = (
+    "usuario_id",
+    "nome_solicitante",
+    "unidade",
+    "hora_saida",
+    "trajeto",
+    "observacao",
+    "veiculo_id",
+)
+CAMPOS_TRAJETO = (
+    "origem_rotulo",
+    "origem_latitude",
+    "origem_longitude",
+    "destino_rotulo",
+    "destino_latitude",
+    "destino_longitude",
+    "distancia_m",
+    "duracao_s",
+    "geometria",
+    "provedor",
+)
+CAMPOS_TRAJETO_RESUMO = (
+    "origem_rotulo",
+    "destino_rotulo",
+    "distancia_m",
+    "duracao_s",
+    "provedor",
+)
+
 TABELA_ARQUIVADAS = "requisicoes_arquivadas"
 _COLUNAS_ORDEM = frozenset({"criado_em", "hora_saida", "status"})
 
@@ -267,6 +297,7 @@ MSG_KM_OBRIGATORIO = (
 )
 MSG_KM_JA_GRAVADO = "A quilometragem já registrada não pode ser alterada."
 MSG_KM_DESLIGADO = "O registro de km foi desligado; recarregue a tela."
+MSG_MAPA_DESLIGADO = "O trajeto no mapa foi desligado; recarregue a tela."
 MSG_KM_CHEGADA_MENOR = "O km de chegada não pode ser menor que o km de saída."
 MSG_KM_INVALIDO = "Quilometragem inválida: use números inteiros, sem negativos."
 MSG_KM_ESTOURO = "Quilometragem acima do valor máximo aceito (2147483647)."
@@ -506,6 +537,8 @@ def traduzir_erro_banco(e: APIError, *, admin: bool = False) -> ErroApi:
         return SemPermissao(MSG_DECIDIR_PROPRIA)
     if codigo == "AG041":  # arquivar requisição ainda aberta (mensagem fixa)
         return TransicaoInvalida(MSG_ARQUIVAR_ABERTA)
+    if codigo == "AG047":  # trajeto no mapa desligado entre a leitura da flag e a gravação
+        return RecursoDesligado(MSG_MAPA_DESLIGADO)
     if codigo == "23514" and "ck_configuracoes_motorista_km" in texto:
         return DependenciaRecurso(MSG_DEP_MOTORISTA_KM_CK)
     if codigo == "AG010" and "km do motorista" in texto.lower():
@@ -683,6 +716,38 @@ class SupabaseRepositorio:
     def inserir_requisicao(self, dados: dict[str, Any]) -> Requisicao:
         res = _exec(lambda: self._c.table("requisicoes").insert(dados).execute(), repetir_lock=True)
         return filtrar_colunas(res.data[0])
+
+    def criar_requisicao_com_trajeto(
+        self, dados: dict[str, Any], trajeto: dict[str, Any]
+    ) -> Requisicao:
+        # Todos os parâmetros vão sempre (a RPC não tem default): `p_observacao` pode ser null.
+        params = {f"p_{c}": dados[c] for c in CAMPOS_REQ_RPC}
+        params |= {f"p_{c}": trajeto[c] for c in CAMPOS_TRAJETO}
+        res = _exec(
+            lambda: self._c.rpc("criar_requisicao_com_trajeto", params).execute(),
+            repetir_lock=True,
+        )
+        linha: Any = res.data
+        if not isinstance(linha, dict):
+            log.error("erro_banco resposta_invalida rpc=criar_requisicao_com_trajeto")
+            raise ErroInterno("Serviço de dados indisponível. Tente novamente.")
+        return filtrar_colunas(linha)
+
+    def _trajeto(self, colunas: tuple[str, ...], requisicao_id: str) -> dict[str, Any] | None:
+        res = _exec(
+            lambda: self._c.table("requisicoes_trajetos")
+            .select(",".join(colunas))
+            .eq("requisicao_id", requisicao_id)
+            .limit(1)
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
+    def obter_trajeto(self, requisicao_id: str) -> dict[str, Any] | None:
+        return self._trajeto(CAMPOS_TRAJETO, requisicao_id)
+
+    def resumo_trajeto(self, requisicao_id: str) -> dict[str, Any] | None:
+        return self._trajeto(CAMPOS_TRAJETO_RESUMO, requisicao_id)
 
     def obter_requisicao(self, requisicao_id: str) -> Requisicao | None:
         res = _exec(

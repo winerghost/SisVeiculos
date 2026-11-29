@@ -6,7 +6,8 @@ ATENCAO: estes testes EXECUTAM a limpeza de verdade em TODO o banco de teste: ap
 (requisicoes, arquivadas, checklists, notificacoes, localizacoes, envios, IA, acessos, desafios e
 reautenticacoes WebAuthn) e a auditoria; os testes do modo "so admins" apagam tambem TODAS as contas que
 nao sao admin ativo (perfis + auth.users) e todos os convites. veiculos, configuracoes, ia_configuracoes e
-saudacoes ficam. Exige TODAS as migrations (inclusive 20261127120000 e 20261128120000/120100/120200).
+saudacoes ficam. Exige TODAS as migrations (inclusive 20261127120000, 20261128120000/120100/120200 e
+20261211120000/120100/120200).
 Os outros testes criam os proprios dados com ids unicos e nao dependem de dados antigos.
 Alguns testes trocam o comentario do banco (lacre) e o restauram no fim. Sem paralelismo.
 Os testes `test_estatico_*` so leem o texto do script (consistencia das listas, sem banco) e rodam
@@ -58,12 +59,13 @@ def frase(*, apagar_auditoria: bool = True, manter_usuarios: bool = True) -> str
     return FRASE + (" E AUDITORIA" if apagar_auditoria else "") + ("" if manter_usuarios else " E USUARIOS")
 
 
-# Classificacao das 21 tabelas de public (+ auth.users), igual ao script.
+# Classificacao das 22 tabelas de public (+ auth.users), igual ao script.
 SEMPRE = (
     "checklist_fotos",
     "checklists",
     "notificacoes",
     "localizacoes_viagem",
+    "requisicoes_trajetos",
     "requisicoes_arquivadas",
     "requisicoes",
     "acessos_login",
@@ -81,6 +83,7 @@ GATILHOS_DESLIGADOS = {
     "checklists": "trg_checklists_imutavel",
     "notificacoes": "trg_notificacoes_proteger",
     "localizacoes_viagem": "trg_localizacoes_viagem_imutavel",
+    "requisicoes_trajetos": "trg_requisicoes_trajetos_imutavel",
     "requisicoes": "trg_requisicoes_sem_delete",
     "acessos_login": "trg_acessos_login_imutavel",
     "envios_email": "trg_envios_email_sem_delete",
@@ -459,6 +462,24 @@ def _localizacao(admin: uuid.UUID, aut: uuid.UUID, sol: uuid.UUID, mot: uuid.UUI
                 _definir_flag(f, True, admin)
 
 
+def _trajeto(admin: uuid.UUID, sol: uuid.UUID) -> None:
+    """Uma requisicao com trajeto no mapa pela RPC (flag ligada so aqui)."""
+    veiculo = h.novo_veiculo(admin)
+    with h.conectar() as c:
+        original = bool(c.execute("select trajeto_mapa from public.configuracoes").fetchone()[0])  # type: ignore[index]
+    _definir_flag("trajeto_mapa", True, admin)
+    try:
+        with h.conectar() as c:
+            c.execute(
+                "select public.criar_requisicao_com_trajeto(%s::uuid, 'Teste', 'UEA'::public.unidade, "
+                "now() + interval '1 day', 'A-B', null::text, %s::uuid, 'Rua A', -10.184, -48.333, "
+                "'Rua B', -10.249132, -48.324287, 9000, 900, '_p~iF~ps|U', 'openrouteservice')",
+                (sol, veiculo),
+            )
+    finally:
+        _definir_flag("trajeto_mapa", original, admin)
+
+
 def _envio_e_uso_ia(admin: uuid.UUID, sol: uuid.UUID) -> None:
     """Uma linha de envios_email (outbox pendente) e uma de ia_uso (sem prompt nem dado pessoal)."""
     with h.conectar() as c:
@@ -521,6 +542,7 @@ def popular() -> Mundo:
     _acesso(aut)
     h.novo_convite(admin, h.email_unico())
     _localizacao(admin, aut, sol, h.criar_usuario("mot-lmp", "motorista"))
+    _trajeto(admin, sol)
     _envio_e_uso_ia(admin, sol)
     for u in (sol, admin):
         _push(u)
@@ -688,7 +710,7 @@ def test_dados_recentes_de_notificacoes_e_localizacoes_sao_apagados_e_protecao_p
     normal nao as apagaria; a limpeza as apaga desligando o gatilho nomeado e o religa igual."""
     popular()
     antes = contagens()
-    recentes = ("notificacoes", "localizacoes_viagem", "envios_email", "ia_uso", "desafios_webauthn", "reautenticacoes_webauthn")
+    recentes = ("notificacoes", "localizacoes_viagem", "requisicoes_trajetos", "envios_email", "ia_uso", "desafios_webauthn", "reautenticacoes_webauthn")
     for t in recentes:
         assert antes[t] > 0, t
     gat = snapshot_gatilhos()
@@ -995,6 +1017,69 @@ def test_listas_paralelas_inconsistentes_abortam_ld004(trecho: str, troca: str) 
         r = rodar(script=quebrado, confere=None, **kw)  # type: ignore[arg-type]
         assert not r.ok and r.sqlstate == "LD004" and "listas paralelas" in r.mensagem, r.mensagem
     assert contagens() == antes and snapshot_gatilhos() == gat
+
+
+def _renomear_funcao(de: str, para: str) -> None:
+    with h.conectar() as c:
+        linhas = c.execute(
+            "select pg_get_function_identity_arguments(oid) from pg_proc "
+            "where pronamespace = 'public'::regnamespace and proname = %s",
+            (de,),
+        ).fetchall()
+        assert len(linhas) == 1, de
+        c.execute(f"alter function public.{de}({linhas[0][0]}) rename to {para}")
+
+
+@pytest.mark.parametrize(
+    ("funcao", "migration"),
+    [
+        ("criar_requisicao_com_trajeto", "20261211120100"),
+        ("expurgar_trajetos_vencidos", "20261211120200"),
+        ("requisicoes_trajetos_proteger", "20261211120200"),
+    ],
+)
+def test_sem_as_partes_2_e_3_do_trajeto_aborta(funcao: str, migration: str) -> None:
+    popular()
+    antes, gat = contagens(), snapshot_gatilhos()
+    _renomear_funcao(funcao, "zz_" + funcao)
+    try:
+        for kw in ({}, {"executar": True}):
+            r = rodar(**kw)  # type: ignore[arg-type]
+            assert not r.ok and r.sqlstate == "LD004" and migration in r.mensagem, r.mensagem
+        assert contagens() == antes and snapshot_gatilhos() == gat
+    finally:
+        _renomear_funcao("zz_" + funcao, funcao)
+
+
+def test_gatilho_de_trajetos_com_a_funcao_da_parte_1_aborta() -> None:
+    """Parte 3 nao aplicada: o gatilho ainda usa bloquear_alteracao()."""
+
+    def apontar(funcao: str) -> None:
+        with h.conectar() as c:
+            c.execute(
+                "create or replace trigger trg_requisicoes_trajetos_imutavel before update or delete "
+                f"on public.requisicoes_trajetos for each row execute function public.{funcao}()"
+            )
+            c.execute(
+                "alter table public.requisicoes_trajetos enable always trigger trg_requisicoes_trajetos_imutavel"
+            )
+
+    popular()
+    antes, gat = contagens(), snapshot_gatilhos()
+    apontar("bloquear_alteracao")
+    try:
+        r = rodar(executar=True)
+        assert not r.ok and r.sqlstate == "LD004" and "20261211120200" in r.mensagem, r.mensagem
+        assert contagens() == antes
+    finally:
+        apontar("requisicoes_trajetos_proteger")
+    assert snapshot_gatilhos() == gat
+
+
+def test_estatico_exige_as_partes_2_e_3_do_trajeto() -> None:
+    assert "p.proname = 'criar_requisicao_com_trajeto'" in SCRIPT
+    assert "to_regprocedure('public.expurgar_trajetos_vencidos()') is null" in SCRIPT
+    assert "tgfoid = to_regprocedure('public.requisicoes_trajetos_proteger()')" in SCRIPT
 
 
 def test_tabela_mantida_dependente_das_apagadas_aborta() -> None:
@@ -1383,6 +1468,7 @@ def test_estatico_listas_paralelas_tem_o_mesmo_tamanho_e_a_ordem_das_fks() -> No
     # filhas antes das maes (FKs on delete restrict)
     for filha, mae in (("checklist_fotos", "checklists"), ("checklists", "requisicoes"),
                        ("notificacoes", "requisicoes"), ("localizacoes_viagem", "requisicoes"),
+                       ("requisicoes_trajetos", "requisicoes"),
                        ("requisicoes_arquivadas", "requisicoes")):
         assert tabelas.index(filha) < tabelas.index(mae), filha
     for t in tabelas:
@@ -1409,7 +1495,7 @@ def test_estatico_numero_de_tabelas_do_cabecalho_bate() -> None:
     assert m
     esquemas, tabelas = _array_do_script("v_esquemas"), _array_do_script("v_tabelas")
     publicas = [t for e, t in zip(esquemas, tabelas, strict=True) if e == "public"]
-    assert int(m.group(1)) == len(publicas) + len(_array_do_script("v_mantidas")) == 21
+    assert int(m.group(1)) == len(publicas) + len(_array_do_script("v_mantidas")) == 22
 
 
 def test_estatico_sem_posicoes_fixas_nem_resumo_escrito_a_mao() -> None:

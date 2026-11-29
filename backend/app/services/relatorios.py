@@ -245,6 +245,8 @@ ACOES_AUDITORIA = (
     ("relatorio_enviado", "Relatório enviado"),
     ("motorista_designado", "Motorista designado"),
     ("localizacao_registrada", "Localização registrada"),
+    ("trajeto_mapa_registrado", "Trajeto no mapa registrado"),
+    ("trajeto_mapa_expurgado", "Trajetos no mapa expurgados"),
 )
 
 _STATUS = {

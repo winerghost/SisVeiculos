@@ -21,3 +21,5 @@ const destino = path.join(vendor, `maplibre-gl-${version}`);
 rmSync(vendor, { recursive: true, force: true });
 mkdirSync(destino, { recursive: true });
 copyFileSync(origem, path.join(destino, 'maplibre-gl-worker.mjs'));
+// A licença (BSD-3) acompanha a cópia distribuída.
+copyFileSync(path.join(pacote, 'LICENSE.txt'), path.join(destino, 'LICENSE.txt'));

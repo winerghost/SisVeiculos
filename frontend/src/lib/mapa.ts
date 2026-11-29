@@ -2,9 +2,24 @@
 
 export const ESTILO_MAPA = 'https://tiles.openfreemap.org/styles/liberty';
 
-/** Texto fixo, sempre visível (nunca vem do estilo nem de terceiros). */
-export const ATRIBUICAO_MAPA =
-  'OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors, openrouteservice by HeiGIT';
+/** Créditos fixos, sempre visíveis (texto e link nunca vêm do estilo nem de terceiros). */
+export const CREDITOS_MAPA = [
+  { texto: 'OpenFreeMap', url: 'https://openfreemap.org' },
+  { texto: '© OpenMapTiles', url: 'https://openmaptiles.org' },
+  { texto: '© OpenStreetMap contributors', url: 'https://www.openstreetmap.org/copyright' },
+  { texto: 'openrouteservice by HeiGIT', url: 'https://openrouteservice.org' },
+] as const;
+
+/** Pedidos ao mapa de fundo: sem cache em disco e sem Referer (vale também no worker). */
+export function pedidoDoMapa(url: string): {
+  url: string;
+  cache?: RequestCache;
+  referrerPolicy?: ReferrerPolicy;
+} {
+  return url.startsWith('https://tiles.openfreemap.org/')
+    ? { url, cache: 'no-store', referrerPolicy: 'no-referrer' }
+    : { url };
+}
 
 /** Polyline codificada com 5 casas (precisão 1e5) para pares [longitude, latitude]. */
 export function decodificarPolyline(texto: string): [number, number][] {

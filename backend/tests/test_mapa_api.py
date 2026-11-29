@@ -146,6 +146,7 @@ def test_config_sem_sede(client, h, prov):  # type: ignore[no-untyped-def]
             "resultados_max": 5,
             "rotulo_max": 150,
             "distancia_max_km": 500,
+            "precisao_max_m": 1000,
         },
         "texto_livre_permitido": False,
     }

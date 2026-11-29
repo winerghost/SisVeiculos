@@ -88,6 +88,10 @@ async function chamar<T>(caminho: string, init: RequestInit = {}): Promise<T> {
   try {
     corpo = await resp.json();
   } catch {
+    // O prazo estourou durante a leitura do corpo: é falha de rede, não resposta vazia.
+    if (init.signal?.aborted) {
+      throw new ApiErro(0, 'sem_conexao', 'Sem conexão com o servidor. Tente novamente.');
+    }
     corpo = null;
   }
   if (!resp.ok) {
@@ -461,18 +465,24 @@ export const calendario = {
 
 // ---- trajeto no mapa ----
 
+/** Prazo de cada chamada: uma resposta que não chega não pode travar a fila (lib/mapa.ts). */
+const PRAZO_MAPA_MS = 15_000;
+
+const chamarMapa = <T>(caminho: string, init: RequestInit = {}) =>
+  chamar<T>(caminho, { ...init, signal: AbortSignal.timeout(PRAZO_MAPA_MS) });
+
 /** Consultas do mapa: sempre POST (texto e coordenadas no corpo, nunca na URL). */
 export const mapa = {
-  config: () => chamar<import('./tipos').ConfigMapa>('/mapa/config'),
+  config: () => chamarMapa<import('./tipos').ConfigMapa>('/mapa/config'),
   buscar: (d: { q: string; foco?: import('./tipos').PontoMapa }) =>
-    chamar<{ itens: import('./tipos').LocalMapa[] }>('/mapa/buscar', JSON_POST(d)),
+    chamarMapa<{ itens: import('./tipos').LocalMapa[] }>('/mapa/buscar', JSON_POST(d)),
   reverter: (p: import('./tipos').PontoMapa) =>
-    chamar<{ rotulo: string | null }>('/mapa/reverter', JSON_POST(p)),
+    chamarMapa<{ rotulo: string | null }>('/mapa/reverter', JSON_POST(p)),
   rota: (d: { origem: import('./tipos').PontoMapa; destino: import('./tipos').PontoMapa }) =>
-    chamar<import('./tipos').RotaMapa>('/mapa/rota', JSON_POST(d)),
+    chamarMapa<import('./tipos').RotaMapa>('/mapa/rota', JSON_POST(d)),
   /** Só com `ver_trajeto_mapa` em acoes_permitidas. */
   doDetalhe: (id: string) =>
-    chamar<import('./tipos').TrajetoMapa>(`/requisicoes/${enc(id)}/trajeto-mapa`),
+    chamarMapa<import('./tipos').TrajetoMapa>(`/requisicoes/${enc(id)}/trajeto-mapa`),
 };
 
 // ---- tabela ----

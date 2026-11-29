@@ -97,9 +97,9 @@ Também sem mockup, pendentes de validação visual: o banner de saudação sazo
 
 Também sem mockup, pendente de validação visual: o botão "Resumir com IA" com a caixa do resumo e o selo "Resumo gerado por IA; confira os números do painel", nos painéis de Dashboards (exceto Operação agora) e na prévia de Relatórios. O botão só aparece quando a API devolve `resumo_ia: true`; o resumo é gerado no clique e some quando os filtros mudam.
 
-## Telas propostas (28/11/2026): Trajeto no mapa (`trajeto_mapa`, ainda não implementado)
+## Trajeto no mapa (`trajeto_mapa`): propostas 81-84 e telas reais
 
-Mockups de proposta, gerados a partir do design em HTML (não são capturas das rotas reais). Valores, nomes e mapa são ilustrativos. Plano em `docs/plano-mapa-trajeto.md`.
+Mockups de proposta (28/11/2026), gerados a partir do design em HTML (não são capturas das rotas reais). Valores, nomes e mapa são ilustrativos. As telas **já existem** e divergem deles: vale o código. Recaptura pendente. Recurso em `docs/trajeto-mapa.md`.
 
 | Arquivo | Tela |
 |---|---|
@@ -107,3 +107,21 @@ Mockups de proposta, gerados a partir do design em HTML (não são capturas das 
 | `82-mapa-escolher-destino` | Escolher o destino: busca com botão "Buscar", resultados e mapa com a rota |
 | `83-mapa-detalhe-requisicao` | Detalhe da requisição com o trajeto no mapa |
 | `84-configuracoes-trajeto-mapa` | Configurações com o interruptor "Trajeto no mapa" |
+
+### Divergências (conferidas no código em 29/11/2026, sem captura)
+
+| Mockup | Na tela real |
+|---|---|
+| Todos os mapas | Sem etiquetas "Sede"/"Fórum" no mapa; atribuição completa (OpenFreeMap, OpenMapTiles, OpenStreetMap, openrouteservice) **abaixo** do mapa, não sobre ele |
+| 81 | Botão "Enviar requisição" (no mockup, "Enviar solicitação"). Origem vem da posição do celular; a sede é só reserva. Em vez do texto do trajeto pronto, uma frase diz que ele é gerado no envio. Sem os pontos entre origem e destino. Vazio: "A partir da sua localização", "Ainda não escolhido" e "Escolher" |
+| 82 | Camada de tela cheia sobre o formulário (`<dialog>`), com versão também para a Origem. Resultado em uma linha de rótulo, sem cidade separada. Rótulo "Buscar o destino" sobre o campo, "Alterar origem"/"Definir origem" ao lado de "Saindo de" e "Selecionado: ..." no rodapé. A dica de toque fica acima do mapa; sem halo no pino. Fundo branco |
+| 83 | O mapa só aparece após "Ver mapa", com aviso sobre o OpenFreeMap; lista Origem e Destino; botões de zoom com o mapa aberto. Linha do tempo no formato completo atual. A mesma seção existe no detalhe do motorista |
+| 84 | Sem selo "Novo", sem caixa de aviso e sem borda de destaque: um só texto, vindo da API. "As coordenadas ficam só no sistema" é **falso** e não existe na tela (vão à HeiGIT; IP e área vista, ao OpenFreeMap). Sem chave no servidor, interruptor desabilitado com o motivo. O item é o último da lista de recursos |
+
+### Estados sem mockup (implementados, pendentes de validação visual e captura)
+
+- Seletor: obtendo a posição; localização negada, indisponível ou imprecisa; sede como reserva; escolha da origem; busca vazia; erro com "Tentar de novo"; ponto sem endereço; buscando o endereço do ponto; calculando a rota; rota recusada (botão de confirmar desabilitado).
+- Formulário: bloco vazio; erro e cálculo da rota; mapa indisponível com o campo "Descrição do trajeto".
+- Mapa: carregando; sem WebGL2 ou fundo indisponível; fundo incompleto.
+- Detalhe: antes de "Ver mapa"; erro de leitura; requisição sem mapa (a seção não aparece). Detalhe do motorista.
+- Configurações: recurso sem chave no servidor.

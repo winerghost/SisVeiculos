@@ -58,6 +58,10 @@ Se a sub-rede `10.213.88.0/24` colidir, veja o troubleshooting (precisa de commi
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Opcionais (Web Push). Gere o par com `python scripts/gerar-vapid.py`. A privada é SECRETA, só no `.env` da VPS. Assunto: `mailto:` ou https. Passo a passo em [web-push.md](web-push.md). Só `.env`: `docker compose up -d`. |
 | `PUSH_ENDPOINT_HOSTS`, `PUSH_INTERVALO_SEGUNDOS` | Opcionais. Domínios de serviço push aceitos (anti-SSRF) e intervalo do despachante. |
 | `WEBAUTHN_RP_ID`, `WEBAUTHN_RP_NAME`, `WEBAUTHN_ORIGINS` | Opcionais (Passkeys). RP ID = domínio registrável sem esquema; origens = https completas, separadas por vírgula. **Não troque o RP ID depois**: invalida as passkeys. Detalhes em [passkeys.md](passkeys.md). Só `.env`: `docker compose up -d`. |
+| `ORS_API_KEY` | Opcional (Trajeto no mapa). SECRETA, só no backend. Sem ela o recurso não pode ser ligado; malformada, o backend não sobe. Só `.env`: `docker compose up -d`. Preencher só após o parecer da AGU ([trajeto-mapa.md](trajeto-mapa.md)). |
+| `MAPA_PROVEDOR` | Opcional. Vazio = `openrouteservice` (único aceito; outro valor impede a subida). |
+| `MAPA_SEDE_ROTULO`, `MAPA_SEDE_LAT`, `MAPA_SEDE_LON` | Opcionais, as três ou nenhuma (incompletas, o backend não sobe). Graus decimais, com ponto. |
+| `MAPA_LIMITE_USUARIO_MINUTO`, `MAPA_LIMITE_USUARIO_DIA`, `MAPA_TETO_DIARIO_BUSCA`, `MAPA_TETO_DIARIO_REVERSO`, `MAPA_TETO_DIARIO_ROTA` | Opcionais. Padrões 20, 150 e 1500 por tipo. Os tetos são em memória (zeram ao reiniciar): mantenha-os abaixo da cota da conta. |
 
 ### Variáveis SOMENTE do pipeline (GitHub Secrets; NÃO vão para a VPS)
 
@@ -167,6 +171,16 @@ Na dúvida entre os dois primeiros casos, use `--build`: é seguro, só mais len
 
 Nunca faça deploy de código que usa uma migration ainda não aplicada.
 
+**Trajeto no mapa:** o backend lê `configuracoes.trajeto_mapa` pelo nome; `--build` antes do `db push` derruba a
+API, mesmo com o recurso desligado. Aplique antes `20261210120000`, `20261211120000`, `20261211120100` e
+`20261211120200` (o `db push` respeita a ordem). Habilite o `pg_cron` antes, ou o job `expurgar-trajetos` não é
+criado. Depois do build, confira o worker do mapa e o CSP (200, `application/javascript` e
+`https://tiles.openfreemap.org` só em `connect-src`); o caminho muda com a versão do `maplibre-gl`:
+
+```bash
+curl -sSI https://SEU-DOMINIO/vendor/maplibre-gl-6.19.0/maplibre-gl-worker.mjs
+```
+
 ## 4. Rollback
 
 Código:
@@ -227,6 +241,8 @@ Migrations NÃO têm rollback automático. Como proceder:
 
    Se os nomes das colunas de `auditoria` (`acao`, `ocorrido_em`) diferirem, ajuste conforme a
    migration `20261116120100_agenda_expurgo_localizacoes.sql`.
+8. Expurgo de trajetos: mesma conferência com `jobname = 'expurgar-trajetos'` e
+   `acao = 'trajeto_mapa_expurgado'`, antes de ligar o Trajeto no mapa.
 
 ## 6. Pontos de operação
 
@@ -240,6 +256,12 @@ Migrations NÃO têm rollback automático. Como proceder:
   `/convite` e `/api/admin/usuarios`, e atenção ao `error_log`. No Cloudflare, mascare
   `ClientRequestURI`/`ClientRequestQuery` dessas rotas (token de convite e busca por nome/e-mail
   são dados sensíveis).
+- Logs do proxy e o Trajeto no mapa (conferido no código): `buscar`, `reverter` e `rota` são POST, com texto e
+  coordenadas só no corpo; `GET /api/mapa/config` não leva dados e `GET /api/requisicoes/<id>/trajeto-mapa` leva só
+  o id da requisição na URL. Nada a mascarar, desde que o proxy não registre **corpo** de requisição (CloudPanel e
+  Cloudflare, inclusive WAF com registro de payload: **não confirmado**). O nginx e o gunicorn registram só o
+  caminho. Na chamada à HeiGIT, texto e pontos da busca e do reverso vão na query; o backend sobe o log do `httpx`
+  para WARNING por isso: não o rebaixe.
 - Backup: ative e teste restauração dos backups do Supabase (banco) e defina retenção de fotos
   do Storage conforme a política (LGPD). A VPS é descartável: não guarda dados (sem volumes);
   guarde cópia segura do `.env` fora do servidor, em cofre de segredos.

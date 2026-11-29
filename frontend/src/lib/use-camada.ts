@@ -9,9 +9,17 @@ import * as React from 'react';
 export function useCamada<T>() {
   const [aberta, setAberta] = React.useState<T | null>(null);
   const temEntrada = React.useRef(false);
+  /** O history.back() de fechar() é assíncrono: o popstate dele ainda vai chegar. */
+  const voltando = React.useRef(false);
 
   React.useEffect(() => {
     const aoVoltar = () => {
+      if (voltando.current) {
+        // Popstate do próprio fechar(). Reaberta nesse meio-tempo: só agora ganha a sua entrada.
+        voltando.current = false;
+        if (temEntrada.current) window.history.pushState(window.history.state, '');
+        return;
+      }
       if (!temEntrada.current) return;
       temEntrada.current = false;
       setAberta(null);
@@ -25,13 +33,15 @@ export function useCamada<T>() {
     setAberta(valor);
     if (temEntrada.current) return;
     temEntrada.current = true;
-    window.history.pushState(window.history.state, '');
+    if (!voltando.current) window.history.pushState(window.history.state, '');
   }, []);
 
   const fechar = React.useCallback(() => {
     if (!temEntrada.current) return;
     temEntrada.current = false;
     setAberta(null);
+    if (voltando.current) return; // reaberta sem entrada ainda: nada a desfazer
+    voltando.current = true;
     window.history.back();
   }, []);
 

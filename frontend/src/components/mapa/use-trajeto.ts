@@ -10,9 +10,6 @@ import type { ConfigMapa, LocalMapa, PontoMapa, RotaMapa } from '@/lib/tipos';
 /** Mesmo rótulo que o servidor grava quando a origem não tem endereço conhecido. */
 export const ROTULO_SEM_ENDERECO = 'Ponto escolhido no mapa';
 
-/** Leitura com erro maior que isto não vira origem: só orienta a busca (apresentação). */
-const PRECISAO_MAXIMA_M = 1000;
-
 export interface ErroMapa {
   mensagem: string;
   /** Falha passageira (429, 503 ou sem conexão): cabe tentar de novo. */
@@ -115,8 +112,10 @@ export function useTrajeto(ligado: boolean, camadaAberta: boolean) {
   const [erroGeo, setErroGeo] = React.useState<ErroMapa | null>(null);
   const tentouGeo = React.useRef(false);
   const montado = React.useRef(true);
-  // Cada leitura tem um número: escolher a origem à mão invalida a leitura em andamento.
+  // Cada leitura tem um número: escolher a origem à mão ou fechar a camada invalida a em andamento.
   const leitura = React.useRef(0);
+  const lendo = React.useRef(false);
+  const pedidoConfig = React.useRef<Promise<ConfigMapa | null>>(Promise.resolve(null));
 
   React.useEffect(() => {
     montado.current = true;
@@ -127,14 +126,15 @@ export function useTrajeto(ligado: boolean, camadaAberta: boolean) {
 
   // Falha aqui não bloqueia: a busca e o envio mostram o erro da API.
   const recarregarConfig = React.useCallback(() => {
-    mapa
+    pedidoConfig.current = mapa
       .config()
       .then((c) => {
-        if (!montado.current) return;
+        if (!montado.current) return c;
         setConfig(c);
         if (c.texto_livre_permitido) setTextoLivre(true);
+        return c;
       })
-      .catch(() => undefined);
+      .catch(() => null);
   }, []);
 
   React.useEffect(() => {
@@ -145,34 +145,60 @@ export function useTrajeto(ligado: boolean, camadaAberta: boolean) {
     tentouGeo.current = true;
     const minha = ++leitura.current;
     const valida = () => montado.current && minha === leitura.current;
+    lendo.current = true;
     setGeo('lendo');
     setErroGeo(null);
     const r = await lerPosicaoUnica();
-    if (!montado.current) return;
+    if (!valida()) return;
     if (r.tipo !== 'ok') {
-      if (valida()) setGeo(r.tipo);
+      lendo.current = false;
+      setGeo(r.tipo);
       return;
     }
+    // O limite é da API; sem a configuração (falha de rede), a leitura vale e segue editável.
+    const limite = (await pedidoConfig.current)?.limites.precisao_max_m;
+    if (!valida()) return;
     const ponto = { latitude: r.posicao.latitude, longitude: r.posicao.longitude };
     setPosicao(ponto);
-    if (!valida()) return;
-    if (r.posicao.precisao_m !== undefined && r.posicao.precisao_m > PRECISAO_MAXIMA_M) {
+    // Imprecisa, a posição não vira origem: só orienta a busca.
+    if (
+      limite !== undefined &&
+      r.posicao.precisao_m !== undefined &&
+      r.posicao.precisao_m > limite
+    ) {
+      lendo.current = false;
       setGeo('imprecisa');
       return;
     }
     try {
-      const { rotulo } = await emFila(() => mapa.reverter(ponto));
-      if (!valida()) return;
-      setEscolhida({ ...ponto, rotulo: rotulo ?? ROTULO_SEM_ENDERECO });
+      // Invalidada enquanto esperava a vez, a posição nem é enviada.
+      const resposta = await emFila(async () => (valida() ? mapa.reverter(ponto) : null));
+      if (!resposta || !valida()) return;
+      lendo.current = false;
+      setEscolhida({ ...ponto, rotulo: resposta.rotulo ?? ROTULO_SEM_ENDERECO });
       setGeo('ok');
     } catch (e) {
       if (!valida()) return;
+      lendo.current = false;
       const erro = montarErro(e);
       setErroGeo(erro);
       setGeo('sem_rotulo');
       if (erro.status === 503) recarregarConfig();
     }
   }, [montarErro, recarregarConfig]);
+
+  // Fechar a camada (botão, Esc ou Voltar do aparelho) descarta a leitura em curso; como ela não
+  // terminou, a próxima abertura sem origem lê de novo.
+  React.useLayoutEffect(() => {
+    if (!camadaAberta) return;
+    return () => {
+      if (!lendo.current) return;
+      lendo.current = false;
+      leitura.current += 1;
+      tentouGeo.current = false;
+      setGeo('parada');
+    };
+  }, [camadaAberta]);
 
   /** Uma leitura ao abrir o seletor sem origem; as seguintes só por botão. */
   const lerOrigemSeFaltar = () => {
@@ -181,6 +207,7 @@ export function useTrajeto(ligado: boolean, camadaAberta: boolean) {
 
   const definirOrigem = (l: LocalMapa) => {
     leitura.current += 1;
+    lendo.current = false;
     tentouGeo.current = true;
     setEscolhida(l);
     setGeo((g) => (g === 'lendo' ? 'parada' : g));

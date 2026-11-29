@@ -68,7 +68,9 @@ export function SeletorTrajeto({
         <h2 id="rotulo-trajeto" className="font-medium">
           Trajeto
         </h2>
-        {t.origem && t.destino ? <Chip tom="sucesso">Preenchido pelo mapa</Chip> : null}
+        {!camadaAberta && rota.rota && t.origem && t.destino ? (
+          <Chip tom="sucesso">Preenchido pelo mapa</Chip>
+        ) : null}
       </div>
       <section
         aria-labelledby="rotulo-trajeto"

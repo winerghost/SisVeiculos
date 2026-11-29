@@ -59,6 +59,8 @@ async function buscar(alvo: Locator, texto: string) {
 async function usarForum(page: Page) {
   await escolherDestino(page).click();
   const c = camada(page);
+  // Fechar a camada descarta a leitura em curso: espera a origem.
+  await expect(c.getByText(`Saindo de ${ROTULO_POSICAO}`)).toBeVisible();
   await buscar(c, 'Fórum Federal');
   await c.getByRole('button', { name: FORUM.rotulo }).click();
   await c.getByRole('button', { name: 'Usar este destino' }).click();
@@ -176,6 +178,101 @@ test('Esc e Voltar do aparelho fecham a camada sem perder o formulário', async 
   await expect(camada(page)).toHaveCount(0);
   expect(page.url()).toBe(url);
   await expect(page.getByLabel(/Observação/)).toHaveValue('Levar processos');
+});
+
+test('reabrir antes do popstate do próprio fechar mantém a camada aberta', async ({ page }) => {
+  await abrirNova(page);
+  const url = page.url();
+  await escolherDestino(page).click();
+  await expect(camada(page)).toBeVisible();
+
+  await page.evaluate(async () => {
+    const popstate = new Promise<void>((ok) =>
+      window.addEventListener('popstate', () => setTimeout(ok, 100), { once: true }),
+    );
+    document.querySelector<HTMLElement>('dialog button[aria-label="Voltar"]')!.click();
+    await null; // o React fecha a camada; o history.back() ainda está pendente
+    document.querySelector<HTMLElement>('form button[aria-label="Escolher destino"]')!.click();
+    await popstate;
+  });
+  await expect(camada(page)).toBeVisible();
+
+  // A camada reaberta tem a própria entrada: o Voltar do aparelho a fecha sem sair da tela.
+  await page.goBack();
+  await expect(camada(page)).toHaveCount(0);
+  expect(page.url()).toBe(url);
+  await expect(page.getByRole('button', { name: 'Enviar requisição' })).toBeVisible();
+});
+
+test('fechar a camada descarta a leitura de posição em curso', async ({ page, context }) => {
+  await concederPosicao(context);
+  // Leitura que só responde quando o teste mandar.
+  await page.addInitScript((p) => {
+    const w = window as unknown as { responder?: () => void };
+    navigator.geolocation.getCurrentPosition = (ok) => {
+      w.responder = () => ok({ coords: p, timestamp: 0 } as unknown as GeolocationPosition);
+    };
+  }, POSICAO);
+  const temLeitura = () => page.waitForFunction(() => 'responder' in window);
+  const { mapa } = await abrirNova(page);
+
+  await escolherDestino(page).click();
+  await expect(camada(page).getByText('Obtendo sua localização...')).toBeVisible();
+  await temLeitura();
+  await page.keyboard.press('Escape');
+  await expect(camada(page)).toHaveCount(0);
+  await page.evaluate(() => {
+    const w = window as unknown as { responder?: () => void };
+    const responder = w.responder!;
+    delete w.responder;
+    responder();
+  });
+
+  // Reaberta, lê de novo; a resposta tardia não virou origem nem foco da busca.
+  await escolherDestino(page).click();
+  await temLeitura();
+  const c = camada(page);
+  await expect(c.getByText('Obtendo sua localização...')).toBeVisible();
+  await buscar(c, 'Fórum');
+  await expect(c.getByRole('list', { name: 'Resultados da busca' })).toBeVisible();
+  expect(mapa.buscas).toEqual([{ q: 'Fórum' }]);
+  expect(mapa.reversos).toEqual([]);
+
+  await page.evaluate(() => (window as unknown as { responder: () => void }).responder());
+  await expect(c.getByText(`Saindo de ${ROTULO_POSICAO}`)).toBeVisible();
+  expect(mapa.reversos).toHaveLength(1);
+});
+
+test('limite de precisão vem da API: leitura imprecisa não vira origem', async ({
+  page,
+  context,
+}) => {
+  await concederPosicao(context);
+  const { mapa } = await abrirNova(page, { precisaoMaxM: POSICAO.accuracy - 1 });
+  await escolherDestino(page).click();
+  await expect(camada(page).getByText(/Sua localização está imprecisa/)).toBeVisible();
+  expect(mapa.reversos).toEqual([]);
+});
+
+test('selo "Preenchido pelo mapa" só com a rota calculada', async ({ page, context }) => {
+  await concederPosicao(context);
+  const mensagem = 'O serviço de mapa está indisponível no momento. Tente novamente mais tarde.';
+  await abrirNova(page, { erroRota: { status: 503, codigo: 'mapa_indisponivel', mensagem } });
+  await escolherDestino(page).click();
+  const c = camada(page);
+  await expect(c.getByText(`Saindo de ${ROTULO_POSICAO}`)).toBeVisible();
+  await buscar(c, 'Fórum');
+  await c.getByRole('button', { name: FORUM.rotulo }).click();
+  await expect(c.getByText(mensagem)).toBeVisible();
+  await c.getByRole('button', { name: 'Usar este destino' }).click();
+  await expect(c).toHaveCount(0);
+
+  // Os dois pontos estão escolhidos, mas sem rota não há selo.
+  await expect(page.getByRole('button', { name: 'Alterar destino' })).toBeVisible();
+  await expect(page.getByText(mensagem)).toBeVisible();
+  await expect(page.getByText('Preenchido pelo mapa')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Tentar de novo' }).click();
+  await expect(page.getByText('Preenchido pelo mapa')).toBeVisible();
 });
 
 test('foco preso na camada: Tab nunca chega ao formulário', async ({ page }) => {
@@ -339,6 +436,18 @@ test('detalhe: o mapa só carrega ao tocar em "Ver mapa"', async ({ page }) => {
   await expect(secao.getByText('12,4 km')).toBeVisible();
   await expect(secao.getByText('22 min')).toBeVisible();
   await expect(secao.getByText(ATRIBUICAO)).toBeVisible();
+  for (const [nome, url] of [
+    ['OpenFreeMap', 'https://openfreemap.org'],
+    ['© OpenMapTiles', 'https://openmaptiles.org'],
+    ['© OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright'],
+    ['openrouteservice by HeiGIT', 'https://openrouteservice.org'],
+  ] as const) {
+    const link = secao.getByRole('link', { name: nome, exact: true });
+    await expect(link).toHaveAttribute('href', url);
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  }
   expect(mapa.estilos).toEqual([]);
 
   await secao.getByRole('button', { name: 'Ver mapa' }).click();

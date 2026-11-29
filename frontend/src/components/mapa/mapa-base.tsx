@@ -4,7 +4,7 @@ import * as React from 'react';
 import type { GeoJSONSource, Map as MapaGL } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { Minus, Plus } from 'lucide-react';
-import { ESTILO_MAPA, decodificarPolyline, temWebGL2 } from '@/lib/mapa';
+import { ESTILO_MAPA, decodificarPolyline, pedidoDoMapa, temWebGL2 } from '@/lib/mapa';
 import type { PontoMapa } from '@/lib/tipos';
 import { cn } from '@/lib/utils';
 
@@ -167,6 +167,7 @@ export default function MapaBase({
         const m = new lib.Map({
           container: caixa.current,
           style: ESTILO_MAPA,
+          transformRequest: pedidoDoMapa,
           center: c ? [c.longitude, c.latitude] : CENTRO_PADRAO,
           zoom: c ? 12 : 3,
           attributionControl: false, // atribuição fixa, fora do mapa (AtribuicaoMapa)

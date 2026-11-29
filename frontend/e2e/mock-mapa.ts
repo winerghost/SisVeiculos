@@ -30,6 +30,7 @@ type ErroApi = { status: number; codigo: string; mensagem: string };
 export interface OpcoesMapa {
   origemPadrao?: typeof SEDE | null;
   textoLivre?: boolean;
+  precisaoMaxM?: number;
   itens?: (typeof SEDE)[];
   /** Rótulo do reverso (null = ponto sem endereço conhecido). */
   rotuloReverso?: string | null;
@@ -89,6 +90,7 @@ export async function mockarMapa(page: Page, opcoes: OpcoesMapa = {}) {
           resultados_max: 5,
           rotulo_max: 150,
           distancia_max_km: 500,
+          precisao_max_m: opcoes.precisaoMaxM ?? 1000,
         },
         texto_livre_permitido: opcoes.textoLivre === true,
       },

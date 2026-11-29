@@ -36,6 +36,7 @@ MIN_CONSULTA, MAX_CONSULTA = 3, 150
 MIN_ALFANUMERICOS = 2
 MAX_RESULTADOS = 5
 DISTANCIA_MAX_KM = 500
+PRECISAO_MAX_M = 1000  # leitura do aparelho com erro maior não vira origem
 RAIO_TERRA_M = 6_371_000
 
 MSG_DESLIGADO = "O trajeto no mapa está desligado nas Configurações."
@@ -259,6 +260,7 @@ class ServicoMapa:
                 "resultados_max": MAX_RESULTADOS,
                 "rotulo_max": MAX_ROTULO,
                 "distancia_max_km": DISTANCIA_MAX_KM,
+                "precisao_max_m": PRECISAO_MAX_M,
             },
             "texto_livre_permitido": self.texto_livre_permitido(),
         }

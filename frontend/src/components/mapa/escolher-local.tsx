@@ -290,8 +290,8 @@ function Conteudo({
             {ocupado === 'toque'
               ? 'Buscando o endereço do ponto...'
               : papel === 'destino'
-                ? 'Toque no mapa para ajustar o ponto de destino.'
-                : 'Toque no mapa para ajustar o ponto de origem.'}
+                ? 'Toque no mapa ou use a busca para ajustar o ponto de destino.'
+                : 'Toque no mapa ou use a busca para ajustar o ponto de origem.'}
           </p>
           <Mapa
             rotulo={papel === 'destino' ? 'Mapa do destino' : 'Mapa da origem'}
@@ -389,8 +389,8 @@ export function EscolherLocal({
         aoFechar();
       }}
       onClose={() => {
-        // O navegador pode fechar sem `cancel`; se ainda está aberto, o evento é antigo.
-        if (!ref.current?.open) aoFechar();
+        // O navegador pode fechar sem `cancel`. Aberto ou já desmontado, o evento é antigo.
+        if (ref.current && !ref.current.open) aoFechar();
       }}
       className="dialogo-entra m-0 h-dvh max-h-none w-full max-w-none bg-white p-0 text-texto"
     >

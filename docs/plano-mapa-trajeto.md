@@ -1,6 +1,6 @@
 # Plano de ação — Mapa para traçar o trajeto (recurso opcional `trajeto_mapa`)
 
-Status: PROPOSTA, aguardando decisões do dono (seção 6). Nada foi implementado.
+Status: HISTÓRICO. Proposta original, já implementada com mudanças; vale `docs/trajeto-mapa.md` e `docs/fase0-mapa-trajeto.md`.
 Padrão do projeto: recurso opcional, desligado por padrão, habilitado pelo admin em Configurações;
 o backend é a fonte da verdade (CLAUDE.md, "Recursos opcionais").
 

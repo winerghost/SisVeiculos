@@ -473,6 +473,8 @@ export interface ConfigMapa {
     resultados_max: number;
     rotulo_max: number;
     distancia_max_km: number;
+    /** Leitura do aparelho com erro maior que isto (em metros) não vira origem. */
+    precisao_max_m: number;
   };
   texto_livre_permitido: boolean;
 }

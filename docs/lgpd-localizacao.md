@@ -1,15 +1,35 @@
-# LGPD: coordenadas de saída e chegada (`localizacoes_viagem`)
+# LGPD: localização do motorista e trajeto no mapa
 
-## Política de retenção
+Dois recursos opcionais, desligados por padrão: **Localização do motorista** (`localizacoes_viagem`, seções
+seguintes) e **Trajeto no mapa** (`requisicoes_trajetos`, seção própria). Base legal e parecer da AGU seguem
+**pendentes** nos dois.
+
+## Política de retenção (localização do motorista)
 
 - Latitude, longitude e precisão da saída/chegada registradas pelo motorista (recurso opcional
   "localização") ficam guardadas por **12 meses** (contados de `registrado_em`) e depois são **apagadas
   definitivamente**.
-- Só o `admin` consulta essas coordenadas (via backend), e cada leitura gera auditoria
-  (`localizacao_lida`). A auditoria nunca contém coordenadas.
+- Na tela, só o `admin` consulta essas coordenadas (via backend), e cada consulta gera auditoria
+  (`localizacao_lida`). A auditoria nunca contém coordenadas. Há outras saídas: ver "Para onde as coordenadas
+  também vão".
 - **Base legal: a confirmar com a AGU** (encarregado/DPO e política de segurança) antes de produção. O prazo
   de 12 meses foi decisão do usuário do projeto e deve ser ratificado junto à base legal.
 - Desligar o recurso não apaga dados; o expurgo por prazo vale independentemente do recurso estar ligado.
+
+## Para onde as coordenadas também vão (localização do motorista)
+
+Conferido no código. Nenhuma destas saídas gera `localizacao_lida`.
+
+| Destino | O que vai | Controle | Retenção |
+|---|---|---|---|
+| n8n, em `requisicao.saida` e `requisicao.chegada` (`detalhes.localizacao`) | Latitude, longitude, precisão, quando e quem (id) do registro daquele momento | Só com o recurso ligado e registro gravado; exceção aprovada pelo dono ([payload-webhook-n8n.md](payload-webhook-n8n.md)) | Execuções do n8n: fora do expurgo de 12 meses; prazo **não confirmado** |
+| Exportação de dados (JSON, só `admin`) | Todas as linhas de `localizacoes_viagem` | Auditoria `dados_exportados`, só contagens; o recurso ligado não é exigido | O arquivo fica com quem baixou, sem prazo |
+| OpenStreetMap, no link "Abrir no mapa" do detalhe | Coordenadas na URL, abertas pelo navegador do admin | Só quando o admin toca no link | Do terceiro |
+
+- **Importação:** preserva `registrado_em`. Linha vencida de um arquivo antigo volta ao banco e só sai no próximo
+  expurgo mensal. Linha sem `registrado_em` recebe a data da importação, e o prazo recomeça.
+- Os 12 meses valem só para o banco. Como o job é mensal, uma linha pode ficar até cerca de um mês além do prazo.
+- Não vão a relatórios, calendário, IA, push, imagem compartilhada nem à view do BI.
 
 ## Como funciona (migration `20261114120000_localizacao_retencao_12_meses.sql`)
 
@@ -60,7 +80,81 @@ select public.expurgar_localizacoes_vencidas();
 Via API REST do Supabase: `POST /rest/v1/rpc/expurgar_localizacoes_vencidas` com a chave `service_role`
 (somente em ambiente servidor; nunca no front).
 
+## Trajeto no mapa (`trajeto_mapa`)
+
+Funcionamento e operação: [trajeto-mapa.md](trajeto-mapa.md). **Não há parecer nem base legal aprovados**: as
+respostas do dono em [fase0-mapa-trajeto.md](fase0-mapa-trajeto.md) (D3, D4, D12) não substituem o parecer (D1).
+Não ligar em produção antes dele.
+
+**Finalidade:** preencher o trajeto da requisição com origem, destino, distância e tempo estimados. Não há
+rastreamento.
+
+### Dados coletados e gravados
+
+| Dado | Como é tratado |
+|---|---|
+| Posição do celular | Leitura única ao abrir o seletor sem origem; outra só pelo botão. Pode ser recusada: o usuário busca o endereço. Pode ser a **residência** |
+| Origem | Gravada com 3 casas decimais (cerca de 110 m), antes de calcular a rota; o banco recusa mais precisão. Rótulo gerado pelo servidor: rua, bairro e cidade, sem número (ou o rótulo da sede) |
+| Destino | **Exato** (até 6 casas), com o nome vindo da busca ou do toque no mapa. Pode ser residência. Aproximá-lo é decisão pendente |
+| Rota | Distância, duração, geometria e nome do provedor |
+| Texto `trajeto` | "Origem → Destino (X km, ~Y min)", em `requisicoes` |
+
+A aproximação vale para a **gravação** e para a **rota**. O celular envia a posição exata ao backend, que a manda
+à HeiGIT com 4 casas (cerca de 11 m) para obter o rótulo. Texto buscado, pontos e rotas ficam em memória do
+backend por até 10 minutos (o cache é limpo ao desligar o recurso), sem vínculo com o usuário. Coordenadas e
+texto buscado não vão a log nem à auditoria.
+
+### Quem vê
+
+Quem já pode ver a requisição: dono, autorizador, admin, vigilante (autorizadas, em uso e as concluídas que ele
+registrou) e motorista designado. Mapa e coordenadas só no detalhe (`GET /api/requisicoes/<id>/trajeto-mapa`) e só
+com o recurso ligado. Essa leitura **não** é auditada, ao contrário de `localizacao_lida`. A criação é
+(`trajeto_mapa_registrado`, sem rótulos nem coordenadas).
+
+### Para onde vai
+
+| Destino | O que recebe | O que não recebe |
+|---|---|---|
+| HeiGIT (OpenRouteService, no exterior), chamada só pelo backend | Texto buscado; foco da busca (2 casas, cerca de 1 km; sem posição, a sede como configurada); posição ou ponto tocado (4 casas); origem (3 casas) e destino (5 casas) da rota | Nome, e-mail, id da requisição, IP do usuário |
+| OpenFreeMap, chamado pelo navegador | **IP** do aparelho e **área vista**, que revela a região da origem e do destino | Dados da requisição, rota e marcadores (desenhados no aparelho) |
+| n8n, saída e chegada (`detalhes.trajeto_mapa`) | Rótulos, distância, duração e provedor | Coordenadas e geometria |
+| n8n, todo evento de requisição (`resumo.trajeto`) | Texto `trajeto` | Coordenadas e geometria |
+| BI (`bi.vw_viagens`) | Texto `trajeto` e nome do solicitante das viagens concluídas | Coordenadas e geometria |
+| Imagem compartilhada, exportação de dados (JSON) e relatórios com "Incluir trajeto" | Texto `trajeto` | Coordenadas, geometria e a tabela `requisicoes_trajetos` |
+| Calendário, IA e push | Nada | Tudo |
+
+No detalhe, o mapa só carrega após "Ver mapa", com aviso sobre o OpenFreeMap. Na **nova requisição** ele carrega
+ao abrir o seletor, **sem esse aviso** na tela (lacuna a avaliar no parecer).
+
+### Retenção
+
+- `requisicoes_trajetos`: 12 meses de `registrado_em`, expurgo mensal (`expurgar_trajetos_vencidos()`, job
+  `expurgar-trajetos`, dia 1, 03:33 UTC), auditado em `trajeto_mapa_expurgado` (contagem e corte). Vale com o
+  recurso desligado. Se o `pg_cron` não existir no `db push`, o job **não é criado** (só um aviso).
+- **O texto `trajeto` sobrevive ao expurgo**, sem prazo, com os nomes da origem e do destino. Cópias no n8n e em
+  arquivos exportados também não são expurgadas.
+- Desligar o recurso esconde o mapa e omite o bloco do n8n; não apaga nada.
+
+### Termos da HeiGIT
+
+Segundo o FAQ e o fórum oficiais (lidos por trecho na Fase 0), os termos **proíbem enviar dados pessoais** e não
+há acordo de tratamento (DPA). Posição do celular e endereço digitado podem ser dado pessoal. O texto integral dos
+termos, a retenção da HeiGIT, a permissão para guardar rotas e a licença dos resultados **não foram confirmados**.
+A política de privacidade e a retenção do OpenFreeMap também não.
+
 ## Pendências (decisão da AGU, fora do código)
+
+Trajeto no mapa:
+
+- Parecer do encarregado: base legal, transferência internacional (HeiGIT e OpenFreeMap), compatibilidade com os
+  termos da HeiGIT, envio da posição com 4 casas e prazo de 12 meses.
+- Decidir: aproximar ou não o destino residencial; prazo do texto `trajeto`; aviso do OpenFreeMap na nova
+  requisição; auditoria da leitura do mapa.
+- Definir quem confere a linha mensal `trajeto_mapa_expurgado`.
+
+Localização do motorista:
+
+- Incluir no parecer as saídas da tabela "Para onde as coordenadas também vão" e o prazo das execuções do n8n.
 
 - **Base legal e prazo**: ratificar com o encarregado/DPO da AGU a base legal (LGPD art. 7º/11) e confirmar o
   prazo de 12 meses. Enquanto isso não ocorrer, o recurso de localização não deve ir para produção.

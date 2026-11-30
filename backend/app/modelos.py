@@ -53,6 +53,8 @@ class Configuracoes:
     compartilhar_imagem: bool = False  # PNG da requisição gerado no aparelho (LGPD)
     trajeto_mapa: bool = False  # trajeto escolhido no mapa (LGPD; exige chave no servidor)
     chegada_prevista: bool = False  # previsão de chegada ao destino (exige `trajeto_mapa`)
+    avaliacao_viagem: bool = False  # o solicitante avalia a viagem concluída
+    comunicacao_requisicao: bool = False  # mensagens dentro da requisição (LGPD)
 
     def como_dict(self) -> dict[str, bool]:
         return {
@@ -79,4 +81,6 @@ class Configuracoes:
             "compartilhar_imagem": self.compartilhar_imagem,
             "trajeto_mapa": self.trajeto_mapa,
             "chegada_prevista": self.chegada_prevista,
+            "avaliacao_viagem": self.avaliacao_viagem,
+            "comunicacao_requisicao": self.comunicacao_requisicao,
         }

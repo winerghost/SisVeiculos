@@ -140,8 +140,8 @@ def test_recurso_desligado_nao_notifica(client, auth, repo, c, m):  # type: igno
 
 
 # -- e-mail nunca enfileirado ---------------------------------------------------------------------
-def test_tipos_so_sino_sao_os_do_motorista():
-    assert set(TIPOS_MOT) == TIPOS_SO_SINO
+def test_tipos_so_sino_motorista_e_mensagens():
+    assert {*TIPOS_MOT, "mensagem_requisicao", "mensagem_motorista"} == TIPOS_SO_SINO
 
 
 def test_email_nao_e_enfileirado_nem_enviado(client, auth, repo, c, m):  # type: ignore[no-untyped-def]

@@ -279,13 +279,16 @@ def test_auditoria_append_only(atores: Atores, sql: str) -> None:
         "delete from public.requisicoes",
         "delete from public.veiculos",
         "delete from public.perfis",
-        # `requisicoes` e referenciada por FK (checklists, notificacoes, localizacoes_viagem, requisicoes_trajetos
-        # e requisicoes_arquivadas -> requisicoes; checklist_fotos -> checklists). Toda tabela referenciadora nova precisa entrar na lista abaixo.
+        # `requisicoes` e referenciada por FK (checklists, notificacoes, localizacoes_viagem, requisicoes_trajetos,
+        # requisicoes_arquivadas, avaliacoes_viagem e mensagens_requisicao -> requisicoes; checklist_fotos ->
+        # checklists; mensagens_ocultacoes -> mensagens_requisicao). Toda tabela referenciadora nova precisa
+        # entrar na lista abaixo.
         # TRUNCATE simples nela daria 0A000 do Postgres ANTES do gatilho; para provar o gatilho AG003
         # truncam-se as tabelas referenciadoras na mesma instrucao (o Postgres aceita) ou usa-se CASCADE.
         (
             "truncate public.requisicoes, public.checklists, public.checklist_fotos, public.notificacoes, "
-            "public.localizacoes_viagem, public.requisicoes_arquivadas, public.requisicoes_trajetos"
+            "public.localizacoes_viagem, public.requisicoes_arquivadas, public.requisicoes_trajetos, "
+            "public.avaliacoes_viagem, public.mensagens_requisicao, public.mensagens_ocultacoes"
         ),
         "truncate public.requisicoes cascade",
     ],

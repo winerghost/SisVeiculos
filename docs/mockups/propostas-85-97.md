@@ -37,7 +37,7 @@ Vazio: "Ainda não avaliada". Erro: alerta. Pedido: "Seção 'Avaliação da via
 | Por veículo     (barras)            |
 | Ver como tabela                     |
 ```
-Vazio: "Sem dados no período."; grupo pequeno: "menos de 3 avaliações". Erro: alerta. Pedido: "Painel no padrão da imagem 51, com cartões 'Média' e 'Avaliações', gráfico por mês, barras por veículo, 'Ver como tabela' e sem comentários. Variantes: vazio e 'menos de 3 avaliações'."
+Vazio: "Sem dados no período."; grupo pequeno: "menos de 5 avaliações". Erro: alerta. Pedido: "Painel no padrão da imagem 51, com cartões 'Média' e 'Avaliações', gráfico por mês, barras por veículo, 'Ver como tabela' e sem comentários. Variantes: vazio e 'menos de 5 avaliações'."
 
 **89 · Mensagens (aberta)** (`/requisicoes/mensagens`)
 ```

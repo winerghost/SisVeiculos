@@ -996,6 +996,8 @@ def test_exportar_cobre_todas_as_colunas_e_audita(
         "compartilhar_imagem",  # 20261205120000: fora da exportacao (decisao LGPD)
         "trajeto_mapa",  # 20261210120000: fora da exportacao (decisao LGPD)
         "chegada_prevista",  # 20261212120000: fora, como trajeto_mapa (de que depende)
+        "avaliacao_viagem",  # 20261213120000: fora, como a tabela avaliacoes_viagem
+        "comunicacao_requisicao",  # 20261214120000: fora, como as tabelas de mensagens
     }
     with h.conectar() as c:
         for tabela in TABELAS:

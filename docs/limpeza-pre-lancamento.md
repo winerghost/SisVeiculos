@@ -48,6 +48,8 @@ Use o **mesmo modo** no ensaio e na execução, e no SQL e no Storage: o número
 | Notificações (`notificacoes`) | Configurações da IA (`ia_configuracoes`) |
 | Localizações de viagem (`localizacoes_viagem`) | Saudações (`saudacoes`) |
 | Trajetos no mapa (`requisicoes_trajetos`) | |
+| Avaliações de viagem (`avaliacoes_viagem`) | |
+| Mensagens e ocultações (`mensagens_requisicao`, `mensagens_ocultacoes`) | |
 | Envios de relatório por e-mail (`envios_email`) | |
 | Uso de IA (`ia_uso`) | |
 | Acessos de login (`acessos_login`) | |
@@ -56,7 +58,7 @@ Use o **mesmo modo** no ensaio e na execução, e no SQL e no Storage: o número
 
 Depende do modo (tabela acima): `perfis`, contas do Auth (`auth.users`), `convites`, `perfil_fotos`, `push_inscricoes`, `credenciais_webauthn`.
 
-**Classificação:** as 22 tabelas de `public` estão classificadas. O script agora também olha **fora de `public`**: se existir uma tabela comum ou uma "view materializada" (cópia guardada de dados) nos schemas `bi` ou `privado`, ou uma view materializada em `public`, ele **recusa** (LD004). Em outras palavras: toda tabela fora dos schemas do próprio Supabase tem de estar classificada, para que nenhuma cópia dos dados de teste escape. Se aparecer essa recusa, não force: avise quem mantém o sistema.
+**Classificação:** as 25 tabelas de `public` estão classificadas. O script agora também olha **fora de `public`**: se existir uma tabela comum ou uma "view materializada" (cópia guardada de dados) nos schemas `bi` ou `privado`, ou uma view materializada em `public`, ele **recusa** (LD004). Em outras palavras: toda tabela fora dos schemas do próprio Supabase tem de estar classificada, para que nenhuma cópia dos dados de teste escape. Se aparecer essa recusa, não force: avise quem mantém o sistema.
 
 **Auditoria:** é **apagada por padrão** (`v_apagar_auditoria := true`). Depois da execução real sobra **1 linha**: o registro da própria limpeza (só contagens, sem dado pessoal). Com isso some também o histórico de como as contas reais nasceram (`admin_semeado`, `perfil_criado`, trocas de papel e de telefone). No **modo A**, as contas que ficam são de pessoas reais: pense em **manter** a auditoria (`v_apagar_auditoria := false`; a frase muda junto, ver passo 8). Essa escolha é do dono do projeto e ainda está em aberto.
 
@@ -113,7 +115,7 @@ Se faltar migration, o SQL recusa com `ESTRUTURA INESPERADA` (LD004). Sem a `202
 ### 4. Escolha o horário
 - Avise os usuários: o sistema fica fora do ar alguns minutos.
 - **Não rode entre 00:10 e 00:50 (horário de Brasília).** Nessa janela o banco roda sozinho as limpezas automáticas (expurgos agendados). Parar o backend não para essas tarefas, e elas podem fazer a limpeza esperar ou desistir por tempo (`lock timeout`). É seguro (nada é apagado pela metade), mas confunde.
-- Opcional, só leitura: quem mantém o sistema pode conferir as tarefas agendadas com `select jobname, schedule from cron.job;`. As migrations preveem 5 (a mais nova é `expurgar-trajetos`); na última conferência, antes dela, havia só 2. Isso não impede a limpeza, mas deve ser tratado à parte (migration nova).
+- Opcional, só leitura: quem mantém o sistema pode conferir as tarefas agendadas com `select jobname, schedule from cron.job;`. As migrations preveem 7 (a mais nova é `expurgar-mensagens`); na última conferência, antes dela, havia só 2. Isso não impede a limpeza, mas deve ser tratado à parte (migration nova).
 
 ### 5. Desligue a leitura do Looker
 No SQL Editor (nova consulta), rode:

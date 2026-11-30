@@ -94,6 +94,12 @@ TEXTOS: dict[str, tuple[str, str]] = {
         "Viagem cancelada",
         "Uma viagem em que você era o motorista foi cancelada. Toque para ver os detalhes.",
     ),
+    # Mensagens da requisição: nada do texto, do autor nem da requisição.
+    "mensagem_requisicao": ("Nova mensagem", "Há uma nova mensagem em uma requisição."),
+    "mensagem_motorista": (
+        "Nova mensagem na viagem",
+        "Há uma nova mensagem em uma viagem designada a você.",
+    ),
 }
 
 _MOMENTOS = {"saida": " na saída", "chegada": " na chegada"}
@@ -117,16 +123,26 @@ TIPOS_COM_REQUISICAO = frozenset(
         "motorista_designado",
         "motorista_removido",
         "viagem_cancelada_motorista",
+        "mensagem_requisicao",
+        "mensagem_motorista",
     }
 )
 # Tipos que só aparecem no sino: nunca geram e-mail (nem n8n). O banco os cria não críticos.
 TIPOS_SO_SINO = frozenset(
-    {"motorista_designado", "motorista_removido", "viagem_cancelada_motorista"}
+    {
+        "motorista_designado",
+        "motorista_removido",
+        "viagem_cancelada_motorista",
+        "mensagem_requisicao",
+        "mensagem_motorista",
+    }
 )
 # Destinos do motorista: o detalhe da viagem (só se ainda for dele) ou a lista, no caso de remoção.
 DESTINO_VIAGEM_MOTORISTA = "/motorista/detalhe?id="
 DESTINO_LISTA_MOTORISTA = "/motorista"
-_TIPOS_DESTINO_VIAGEM = frozenset({"motorista_designado", "viagem_cancelada_motorista"})
+_TIPOS_DESTINO_VIAGEM = frozenset(
+    {"motorista_designado", "viagem_cancelada_motorista", "mensagem_motorista"}
+)
 # Destinos fixos por tipo (allowlist). Os de requisição levam o id, validado como UUID.
 DESTINOS_FIXOS: dict[str, str] = {
     "convite_aceito": "/admin/convites",

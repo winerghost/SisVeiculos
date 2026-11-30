@@ -618,6 +618,10 @@ _DEF_ACAO = (
     "select pg_get_constraintdef(oid) from pg_constraint "
     "where conrelid = 'public.auditoria'::regclass and conname = 'ck_auditoria_acao'"
 )
+# Acoes criadas por migrations posteriores a 20261211120000: saem antes de reaplica-la.
+_ACOES_POSTERIORES = (
+    "viagem_avaliada", "avaliacao_expurgada", "mensagem_ocultada", "mensagem_expurgada",
+)  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -625,12 +629,13 @@ _DEF_ACAO = (
     [
         (", 'trajeto_mapa_registrado'::text, 'trajeto_mapa_expurgado'::text", "", True),  # 33
         (", 'trajeto_mapa_expurgado'::text", "", False),  # 34
-        ("'criada'::text", "'criada'::text, 'zz_extra'::text", False),  # 36
+        ("'criada'::text", "'criada'::text, 'zz_extra'::text", False),  # 36 com uma desconhecida
         (", 'trajeto_mapa_registrado'::text", ", 'zz_extra'::text", False),  # 35 sem as duas novas
     ],
 )
 def test_migration_confere_a_quantidade_de_acoes(de: str, para: str, aceita: bool) -> None:
     with h.reaplicando_migration() as c:
+        h.retroceder_ck_auditoria(c, _ACOES_POSTERIORES)
         atual = str(_um(c, _DEF_ACAO))
         assert atual.count(de) == 1
         c.execute("alter table public.auditoria drop constraint ck_auditoria_acao")
@@ -650,6 +655,7 @@ def test_migration_confere_a_quantidade_de_acoes(de: str, para: str, aceita: boo
 
 def test_migrations_idempotentes() -> None:
     with h.reaplicando_migration() as c:
+        h.retroceder_ck_auditoria(c, _ACOES_POSTERIORES)
         for _ in range(2):
             for sql in MIGRATIONS:
                 c.execute(sql)  # type: ignore[arg-type]

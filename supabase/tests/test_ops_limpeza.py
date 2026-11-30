@@ -59,13 +59,16 @@ def frase(*, apagar_auditoria: bool = True, manter_usuarios: bool = True) -> str
     return FRASE + (" E AUDITORIA" if apagar_auditoria else "") + ("" if manter_usuarios else " E USUARIOS")
 
 
-# Classificacao das 22 tabelas de public (+ auth.users), igual ao script.
+# Classificacao das 25 tabelas de public (+ auth.users), igual ao script.
 SEMPRE = (
     "checklist_fotos",
     "checklists",
     "notificacoes",
     "localizacoes_viagem",
     "requisicoes_trajetos",
+    "avaliacoes_viagem",
+    "mensagens_ocultacoes",
+    "mensagens_requisicao",
     "requisicoes_arquivadas",
     "requisicoes",
     "acessos_login",
@@ -84,6 +87,9 @@ GATILHOS_DESLIGADOS = {
     "notificacoes": "trg_notificacoes_proteger",
     "localizacoes_viagem": "trg_localizacoes_viagem_imutavel",
     "requisicoes_trajetos": "trg_requisicoes_trajetos_imutavel",
+    "avaliacoes_viagem": "trg_avaliacoes_viagem_imutavel",
+    "mensagens_ocultacoes": "trg_mensagens_ocultacoes_imutavel",
+    "mensagens_requisicao": "trg_mensagens_requisicao_imutavel",
     "requisicoes": "trg_requisicoes_sem_delete",
     "acessos_login": "trg_acessos_login_imutavel",
     "envios_email": "trg_envios_email_sem_delete",
@@ -480,6 +486,30 @@ def _trajeto(admin: uuid.UUID, sol: uuid.UUID) -> None:
         _definir_flag("trajeto_mapa", original, admin)
 
 
+def _com_flag(nome: str, por: uuid.UUID, sql_acao: str, params: tuple) -> None:
+    """Liga a flag so durante o comando e a devolve ao estado original."""
+    with h.conectar() as c:
+        original = bool(c.execute(f"select {nome} from public.configuracoes").fetchone()[0])  # type: ignore[index]
+    _definir_flag(nome, True, por)
+    try:
+        with h.conectar() as c:
+            c.execute(sql_acao, params)
+    finally:
+        _definir_flag(nome, original, por)
+
+
+def _avaliacao(admin: uuid.UUID, sol: uuid.UUID, concluida: uuid.UUID) -> None:
+    sql_avaliar = "select public.avaliar_viagem(%s, %s, 5::smallint, 'ficticio')"
+    _com_flag("avaliacao_viagem", admin, sql_avaliar, (concluida, sol))
+
+
+def _mensagem_ocultada(admin: uuid.UUID, sol: uuid.UUID, aberta: uuid.UUID) -> None:
+    sql_ocultar = (
+        "select public.ocultar_mensagem((public.enviar_mensagem(%s, %s, 'ficticia') ->> 'id')::uuid, %s)"
+    )
+    _com_flag("comunicacao_requisicao", admin, sql_ocultar, (aberta, sol, admin))
+
+
 def _envio_e_uso_ia(admin: uuid.UUID, sol: uuid.UUID) -> None:
     """Uma linha de envios_email (outbox pendente) e uma de ia_uso (sem prompt nem dado pessoal)."""
     with h.conectar() as c:
@@ -543,6 +573,8 @@ def popular() -> Mundo:
     h.novo_convite(admin, h.email_unico())
     _localizacao(admin, aut, sol, h.criar_usuario("mot-lmp", "motorista"))
     _trajeto(admin, sol)
+    _avaliacao(admin, sol, concluida)
+    _mensagem_ocultada(admin, sol, ocupada)
     _envio_e_uso_ia(admin, sol)
     for u in (sol, admin):
         _push(u)
@@ -710,7 +742,7 @@ def test_dados_recentes_de_notificacoes_e_localizacoes_sao_apagados_e_protecao_p
     normal nao as apagaria; a limpeza as apaga desligando o gatilho nomeado e o religa igual."""
     popular()
     antes = contagens()
-    recentes = ("notificacoes", "localizacoes_viagem", "requisicoes_trajetos", "envios_email", "ia_uso", "desafios_webauthn", "reautenticacoes_webauthn")
+    recentes = ("notificacoes", "localizacoes_viagem", "requisicoes_trajetos", "avaliacoes_viagem", "mensagens_ocultacoes", "mensagens_requisicao", "envios_email", "ia_uso", "desafios_webauthn", "reautenticacoes_webauthn")
     for t in recentes:
         assert antes[t] > 0, t
     gat = snapshot_gatilhos()
@@ -1468,7 +1500,8 @@ def test_estatico_listas_paralelas_tem_o_mesmo_tamanho_e_a_ordem_das_fks() -> No
     # filhas antes das maes (FKs on delete restrict)
     for filha, mae in (("checklist_fotos", "checklists"), ("checklists", "requisicoes"),
                        ("notificacoes", "requisicoes"), ("localizacoes_viagem", "requisicoes"),
-                       ("requisicoes_trajetos", "requisicoes"),
+                       ("requisicoes_trajetos", "requisicoes"), ("avaliacoes_viagem", "requisicoes"),
+                       ("mensagens_ocultacoes", "mensagens_requisicao"), ("mensagens_requisicao", "requisicoes"),
                        ("requisicoes_arquivadas", "requisicoes")):
         assert tabelas.index(filha) < tabelas.index(mae), filha
     for t in tabelas:
@@ -1495,7 +1528,7 @@ def test_estatico_numero_de_tabelas_do_cabecalho_bate() -> None:
     assert m
     esquemas, tabelas = _array_do_script("v_esquemas"), _array_do_script("v_tabelas")
     publicas = [t for e, t in zip(esquemas, tabelas, strict=True) if e == "public"]
-    assert int(m.group(1)) == len(publicas) + len(_array_do_script("v_mantidas")) == 22
+    assert int(m.group(1)) == len(publicas) + len(_array_do_script("v_mantidas")) == 25
 
 
 def test_estatico_sem_posicoes_fixas_nem_resumo_escrito_a_mao() -> None:

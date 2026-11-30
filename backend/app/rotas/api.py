@@ -15,6 +15,7 @@ from app.services.checklist import ServicoChecklist
 from app.services.foto_perfil import ServicoFotoPerfil
 from app.services.fotos_exibicao import FotosExibicao
 from app.services.mapa import ServicoMapa
+from app.services.mensagens import ServicoMensagens
 from app.services.motorista import ServicoMotorista
 from app.services.perfis import montar_eu
 from app.services.requisicoes import ServicoRequisicoes
@@ -23,6 +24,7 @@ from app.services.veiculos import ServicoVeiculos
 api = Blueprint("api", __name__, url_prefix="/api")
 
 LIMITE_LEITURA_QR = "30 per minute"  # por usuário
+LIMITE_ENVIO_MENSAGEM = "10 per minute; 100 per hour"  # por usuário
 
 
 def _limite_escrita() -> str:
@@ -218,12 +220,57 @@ def obter_requisicao(requisicao_id: str) -> Any:
     return jsonify(svc.apresentar(g.perfil, svc.obter(g.perfil, requisicao_id)))
 
 
+@api.post("/requisicoes/<requisicao_id>/avaliacao")
+@requer_auth()  # só o solicitante: o service confere dono, estado e prazo
+@limiter.limit(_limite_escrita)
+def avaliar_viagem(requisicao_id: str) -> Any:
+    corpo = request.get_json(silent=True)
+    return jsonify(_req().avaliar(g.perfil, requisicao_id, corpo)), 201
+
+
 @api.get("/requisicoes/<requisicao_id>/trajeto-mapa")
 @requer_auth()  # quem pode ver a requisição; o service filtra por dono/papel (404)
 def obter_trajeto_mapa(requisicao_id: str) -> Any:
     resposta = jsonify(_req().trajeto_mapa(g.perfil, requisicao_id))
     resposta.headers["Cache-Control"] = "no-store"
     return resposta
+
+
+# -- Mensagens na requisição (recurso opcional; regra em services/mensagens.py) -----------
+def _mensagens() -> ServicoMensagens:
+    return ServicoMensagens(deps().repo, _req())
+
+
+def _sem_cache(dados: dict[str, Any], status: int = 200) -> Any:
+    resposta = jsonify(dados)
+    resposta.headers["Cache-Control"] = "no-store"
+    return resposta, status
+
+
+def _limite_mensagem() -> str:
+    return LIMITE_ENVIO_MENSAGEM
+
+
+@api.get("/requisicoes/<requisicao_id>/mensagens")
+@requer_auth()  # o service decide quem participa (404 para os demais)
+def listar_mensagens(requisicao_id: str) -> Any:
+    return _sem_cache(_mensagens().listar(g.perfil, requisicao_id))
+
+
+@api.post("/requisicoes/<requisicao_id>/mensagens")
+@requer_auth()
+@limiter.limit(_limite_escrita)
+@limiter.limit(_limite_mensagem, key_func=chave_usuario)
+def enviar_mensagem(requisicao_id: str) -> Any:
+    corpo = request.get_json(silent=True)
+    return _sem_cache(_mensagens().enviar(g.perfil, requisicao_id, corpo), 201)
+
+
+@api.post("/mensagens/<mensagem_id>/ocultar")
+@requer_auth("admin")
+@limiter.limit(_limite_escrita)
+def ocultar_mensagem(mensagem_id: str) -> Any:
+    return _sem_cache(_mensagens().ocultar(g.perfil, mensagem_id))
 
 
 def _acao(acao: str, requisicao_id: str, *, com_corpo: bool = False) -> Any:

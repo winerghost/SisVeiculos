@@ -159,6 +159,20 @@ CATALOGO: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "Requisições sem trajeto no mapa ficam sem previsão.",
         ("trajeto_mapa",),
     ),
+    "avaliacao_viagem": (
+        "Avaliação da viagem",
+        "Quem solicitou avalia a viagem concluída (nota de 1 a 5 e comentário opcional), uma vez "
+        "e em até 7 dias. Autorizadores e administradores veem a avaliação; o motorista da "
+        "viagem não. A nota não é enviada à automação de avisos (n8n).",
+        (),
+    ),
+    "comunicacao_requisicao": (
+        "Mensagens na requisição",
+        "Quem solicitou, a equipe e o motorista designado trocam mensagens dentro da requisição "
+        "enquanto ela está em aberto. Não há edição nem exclusão; o administrador pode ocultar "
+        "uma mensagem. O texto não vai à automação de avisos (n8n) nem às notificações.",
+        (),
+    ),
 }
 ROTULOS_RECURSOS = {k: v[0] for k, v in CATALOGO.items()}
 

@@ -46,6 +46,8 @@ RECURSOS = (
     "compartilhar_imagem",
     "trajeto_mapa",
     "chegada_prevista",
+    "avaliacao_viagem",
+    "comunicacao_requisicao",
 )
 
 

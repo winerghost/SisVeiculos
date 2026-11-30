@@ -54,6 +54,30 @@ class Repositorio(Protocol):
         """Só a duração estimada (segundos) das requisições que têm trajeto no mapa."""
         ...
 
+    def avaliar_viagem(
+        self, requisicao_id: str, usuario_id: str, nota: int, comentario: str | None
+    ) -> None:
+        """RPC `avaliar_viagem`. Recusas do banco: RecursoDesligado, NaoEncontrado,
+        TransicaoInvalida e Conflito (prazo encerrado ou já avaliada)."""
+        ...
+
+    def obter_avaliacao(self, requisicao_id: str) -> dict[str, Any] | None:
+        """Nota, comentário e data; só para quem o service autoriza a ver."""
+        ...
+
+    def enviar_mensagem(self, requisicao_id: str, autor_id: str, texto: str) -> None:
+        """RPC `enviar_mensagem`. Recusas do banco: RecursoDesligado, NaoEncontrado, Conflito,
+        SemPermissao e RequisicaoInvalida (texto)."""
+        ...
+
+    def listar_mensagens(self, requisicao_id: str, usuario_id: str) -> list[dict[str, Any]]:
+        """RPC `listar_mensagens`: ordem crescente, até 200, filtrada pelo banco para o usuário."""
+        ...
+
+    def ocultar_mensagem(self, mensagem_id: str, admin_id: str) -> str:
+        """RPC `ocultar_mensagem`. Devolve o id da requisição."""
+        ...
+
     def obter_requisicao(self, requisicao_id: str) -> Requisicao | None: ...
 
     def obter_requisicao_completa(self, requisicao_id: str) -> Requisicao | None:

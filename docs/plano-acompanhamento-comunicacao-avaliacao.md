@@ -78,6 +78,22 @@ continua liberado só no registro da chegada, na volta. P14: aviso da seção 2 
 tela, que depende do mockup. O dono pediu **Google Maps** em vez do provedor atual: em aberto, pode afetar a gravação
 da duração usada aqui.
 
+**Respostas e Fase 2 (29/11/2026):** P9: a nota **não** vai ao n8n. P10: média só com **5** avaliações. Banco e API
+da avaliação prontos (migration `20261213120000`); telas (mockups 86 a 88) e painel agregado ficam para depois da
+aprovação dos mockups, pois o front atual não desenha um painel novo. Ver `docs/avaliacao-viagem.md`.
+
+**Respostas para a Fase 3 (29/11/2026, recomendações aceitas):** P11: mensagens guardadas por **12 meses**; a
+ocultada mostra "Mensagem ocultada", sem o texto; na troca de motorista, o novo vê a partir da designação e o antigo
+perde o acesso. P12: o solicitante vê só "Equipe". P13: vigilante fora. Comentário da avaliação: guardado por
+**12 meses** (expurgo a implementar antes de fechar a Fase 2; a nota permanece).
+
+**Respostas para a Fase 4 (29/11/2026, recomendações aceitas):** P3: recusar ou revogar não impede registrar a
+saída. P4: 30 dias contados de cada posição, expurgo diário e teto de 12 h por viagem. P5: só o último ponto, apagado
+na chegada. P6: o autorizador vê a posição, com leitura auditada (muda a regra atual; registrar no `CLAUDE.md` na
+implementação). P8: envio automático só se o próprio motorista registrou a saída; "Parar" vale para a viagem.
+**Em aberto:** P2 (base legal, texto do termo e RIPD definidos pela AGU) e P7 (aceitar que o envio pare com a tela
+bloqueada).
+
 ## 5. Desenho
 
 Comum: flag desligada recusa os endpoints; flags e tabelas fora da exportação; RLS deny-by-default,

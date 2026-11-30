@@ -60,6 +60,7 @@ class AtualizacoesMemoria:
                 "notificacoes": "0",
                 "veiculos": "0",
                 "configuracoes": "0",
+                "mensagens": "0",
                 "usuarios": None,
                 "nao_lidas": 0,
             }
@@ -92,6 +93,15 @@ class AtualizacoesMemoria:
                 )
             )
         return {
+            "mensagens": (
+                _h(
+                    sorted(
+                        (m["id"], m["oculta"]) for m in self.mensagens if m["requisicao_id"] in ids
+                    )
+                )
+                if self.config.comunicacao_requisicao and p.role != "vigilante"
+                else "0"
+            ),
             "requisicoes": _h(req),
             "notificacoes": _h(notif),
             # Cadastro + ocupação (migration 20261203120000): abrir/fechar requisição alheia muda.

@@ -46,6 +46,8 @@ TIPOS = {
     "sistema_falha_envio",
     # migration 20261113120000: avisos ao motorista (outros arquivos de teste os geram no mesmo banco)
     "motorista_designado", "motorista_removido", "viagem_cancelada_motorista",
+    # migration 20261214120200: avisos de mensagem na requisicao (idem)
+    "mensagem_requisicao", "mensagem_motorista",
 }  # fmt: skip
 
 
@@ -916,6 +918,7 @@ INDICES_NOTIFICACOES = {
     "notificacoes_pkey", "ix_notificacoes_usuario_lida_criada", "ix_notificacoes_email_fila",
     "ix_notificacoes_criada_em", "ix_notificacoes_requisicao_id", "ux_notificacoes_dedupe",
     "ix_notificacoes_push_fila", "ix_notificacoes_push_esgotadas",
+    "ux_notificacoes_mensagem_nao_lida",  # 20261214120200
 }
 
 

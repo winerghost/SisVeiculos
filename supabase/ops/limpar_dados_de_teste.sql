@@ -11,10 +11,10 @@
 --   2. Para apagar de verdade, mude SOMENTE os parametros marcados abaixo e rode de novo, no MESMO
 --      modo do ensaio (v_manter_usuarios e v_apagar_auditoria iguais): o total muda com o modo.
 --
--- CLASSIFICACAO DAS 22 TABELAS DE public (tabela fora desta lista => recusa LD004)
+-- CLASSIFICACAO DAS 25 TABELAS DE public (tabela fora desta lista => recusa LD004)
 --   SEMPRE APAGADAS (dado operacional): checklist_fotos, checklists, notificacoes, localizacoes_viagem,
---     requisicoes_trajetos, requisicoes_arquivadas, requisicoes, acessos_login, envios_email, ia_uso, desafios_webauthn,
---     reautenticacoes_webauthn.
+--     requisicoes_trajetos, avaliacoes_viagem, mensagens_ocultacoes, mensagens_requisicao, requisicoes_arquivadas,
+--     requisicoes, acessos_login, envios_email, ia_uso, desafios_webauthn, reautenticacoes_webauthn.
 --   AUDITORIA: apagada por padrao (v_apagar_auditoria = true); fica so a linha desta limpeza
 --     (acao_administrativa / limpeza_pre_lancamento, so contagens, sem dados pessoais).
 --   CONTAS (dependem de v_manter_usuarios): perfis, convites, perfil_fotos, push_inscricoes,
@@ -43,7 +43,8 @@
 --   As posicoes nas listas abaixo sao CALCULADAS (array_position); listas de tamanhos diferentes ou fora
 --   da ordem das FKs (auditoria antes de perfis antes de auth.users) recusam (LD004).
 --   PRE-REQUISITO: todas as migrations aplicadas (db push), inclusive 20261127120000 (km_percorrido) e
---   20261128120000/120100/120200 (telefone) e 20261211120000/120100/120200 (trajeto no mapa). Sem elas o script recusa (LD004).
+--   20261128120000/120100/120200 (telefone) e 20261211120000/120100/120200 (trajeto no mapa), 20261213120000 (avaliacao) e
+--   20261214120000 a 20261214120300 (mensagens). Sem elas o script recusa (LD004).
 --
 -- ANTES DE RODAR (ensaio ou real): deixe o sistema PARADO (na VPS: `docker compose stop backend`;
 --   depois `docker compose start backend`). Nao ha LOCK TABLE: o lock vem do ALTER TABLE ...
@@ -106,26 +107,30 @@ declare
   --   v_filtros: '' = apaga todas as linhas; nome de coluna = apaga as linhas cuja coluna NAO e um
   --   admin ativo; v_grupos: 'sempre' | 'auditoria' (v_apagar_auditoria) | 'contas' (v_manter_usuarios = false).
   -- auditoria vem antes de perfis (auditoria.ator_id -> perfis); perfis antes de auth.users (perfis.id -> auth.users).
-  v_esquemas  text[] := array['public', 'public', 'public', 'public', 'public', 'public', 'public', 'public',
+  v_esquemas  text[] := array['public', 'public', 'public', 'public', 'public', 'public', 'public', 'public', 'public',
+                              'public', 'public',
                               'public', 'public', 'public', 'public', 'public', 'public', 'public', 'public',
                               'public', 'public', 'auth'];
   v_tabelas   text[] := array['checklist_fotos', 'checklists', 'notificacoes', 'localizacoes_viagem',
-                              'requisicoes_trajetos', 'requisicoes_arquivadas', 'requisicoes', 'acessos_login', 'envios_email',
+                              'requisicoes_trajetos', 'avaliacoes_viagem', 'mensagens_ocultacoes',
+                              'mensagens_requisicao', 'requisicoes_arquivadas', 'requisicoes', 'acessos_login', 'envios_email',
                               'ia_uso', 'desafios_webauthn', 'reautenticacoes_webauthn',
                               'convites', 'perfil_fotos', 'push_inscricoes', 'credenciais_webauthn',
                               'auditoria', 'perfis', 'users'];
   v_gatilhos  text[] := array['trg_checklist_fotos_imutavel', 'trg_checklists_imutavel',
                               'trg_notificacoes_proteger', 'trg_localizacoes_viagem_imutavel',
-                              'trg_requisicoes_trajetos_imutavel', '',
+                              'trg_requisicoes_trajetos_imutavel', 'trg_avaliacoes_viagem_imutavel',
+                              'trg_mensagens_ocultacoes_imutavel', 'trg_mensagens_requisicao_imutavel', '',
                               'trg_requisicoes_sem_delete', 'trg_acessos_login_imutavel',
                               'trg_envios_email_sem_delete', 'trg_ia_uso_imutavel',
                               'trg_desafios_webauthn_proteger', 'trg_reautenticacoes_webauthn_proteger',
                               'trg_convites_sem_delete', 'trg_perfil_fotos_sem_delete',
                               'trg_push_inscricoes_proteger', 'trg_credenciais_webauthn_proteger',
                               'trg_auditoria_append_only', 'trg_perfis_sem_delete', ''];
-  v_filtros   text[] := array['', '', '', '', '', '', '', '', '', '', '', '',
+  v_filtros   text[] := array['', '', '', '', '', '', '', '', '', '', '', '', '', '', '',
                               '', 'usuario_id', 'usuario_id', 'usuario_id', '', 'id', 'id'];
-  v_grupos    text[] := array['sempre', 'sempre', 'sempre', 'sempre', 'sempre', 'sempre', 'sempre', 'sempre',
+  v_grupos    text[] := array['sempre', 'sempre', 'sempre', 'sempre', 'sempre', 'sempre', 'sempre', 'sempre', 'sempre',
+                              'sempre', 'sempre',
                               'sempre', 'sempre', 'sempre', 'sempre', 'contas', 'contas', 'contas', 'contas',
                               'auditoria', 'contas', 'contas'];
   v_mantidas  text[] := array['veiculos', 'configuracoes', 'ia_configuracoes', 'saudacoes'];

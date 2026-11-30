@@ -679,8 +679,9 @@ def test_migration_idempotente() -> None:
         # testes no mesmo banco) a violariam. So dentro desta transacao, que termina em ROLLBACK.
         c.execute("alter table public.auditoria disable trigger trg_auditoria_append_only")
         c.execute(
-            "delete from public.auditoria where acao like 'trajeto_mapa_%' "
-            "or acao in ('dados_exportados', 'dados_importados', 'perfil_telefone_alterado')"
+            "delete from public.auditoria where acao like 'trajeto_mapa_%' or acao like 'mensagem_%' "
+            "or acao in ('dados_exportados', 'dados_importados', 'perfil_telefone_alterado', "
+            "'viagem_avaliada', 'avaliacao_expurgada')"
         )
         c.execute("alter table public.auditoria enable always trigger trg_auditoria_append_only")
         c.execute(MIGRATION)

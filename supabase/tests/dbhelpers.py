@@ -157,6 +157,21 @@ def novo_veiculo(por: uuid.UUID | None = None) -> uuid.UUID:
     return vid
 
 
+def veiculo_livre(por: uuid.UUID) -> uuid.UUID:
+    """Reaproveita um veiculo de teste ativo e sem requisicao aberta; cria um se nao houver.
+
+    Os testes nao apagam veiculos, e test_dados_exportar_importar reimporta o banco inteiro (limite de
+    500 linhas por tabela): quem nao precisa de um veiculo exclusivo usa este.
+    """
+    with conectar() as c:
+        row = c.execute(
+            "select v.id from public.veiculos v where v.ativo and v.descricao like 'teste-%%' "
+            "and not exists (select 1 from public.requisicoes r where r.veiculo_id = v.id "
+            "and r.status in ('solicitada', 'autorizada', 'em_uso')) order by v.id limit 1"
+        ).fetchone()
+    return row[0] if row else novo_veiculo(por)
+
+
 def alterar_veiculo(vid: uuid.UUID, por: uuid.UUID | None, set_sql: str) -> None:
     """Altera veiculo informando o responsavel (alterado_por); set_sql ex.: "ativo = false"."""
     _atualizar(f"update public.veiculos set {set_sql}, alterado_por = %s where id = %s", (por, vid))
@@ -222,6 +237,29 @@ def reaplicando_migration() -> Iterator["psycopg.Connection"]:
     with psycopg.connect(DSN, autocommit=True) as conn:
         with conn.transaction(force_rollback=True):
             yield conn
+
+
+def retroceder_ck_auditoria(c: "psycopg.Connection", posteriores: tuple[str, ...]) -> None:
+    """So dentro de reaplicando_migration(): devolve ck_auditoria_acao a lista de uma migration anterior.
+
+    Retira exatamente as acoes `posteriores` (cada uma tem de existir) e as linhas delas, que violariam o
+    CHECK recriado. Qualquer outra acao inesperada continua na lista e a migration a recusa pela contagem.
+    """
+    row = c.execute(
+        "select pg_get_constraintdef(oid) from pg_constraint "
+        "where conrelid = 'public.auditoria'::regclass and conname = 'ck_auditoria_acao'"
+    ).fetchone()
+    assert row is not None
+    definicao = str(row[0])
+    for acao in posteriores:
+        trecho = f", '{acao}'::text"
+        assert definicao.count(trecho) == 1, acao
+        definicao = definicao.replace(trecho, "")
+    c.execute("alter table public.auditoria disable trigger trg_auditoria_append_only")
+    c.execute("delete from public.auditoria where acao = any(%s)", (list(posteriores),))
+    c.execute("alter table public.auditoria enable always trigger trg_auditoria_append_only")
+    c.execute("alter table public.auditoria drop constraint ck_auditoria_acao")
+    c.execute(f"alter table public.auditoria add constraint ck_auditoria_acao {definicao}")  # type: ignore[arg-type]
 
 
 PAPEIS_API = ("anon", "authenticated", "service_role")

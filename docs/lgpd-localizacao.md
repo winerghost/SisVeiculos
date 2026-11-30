@@ -1,8 +1,9 @@
 # LGPD: localização do motorista e trajeto no mapa
 
 Dois recursos opcionais, desligados por padrão: **Localização do motorista** (`localizacoes_viagem`, seções
-seguintes) e **Trajeto no mapa** (`requisicoes_trajetos`, seção própria). Base legal e parecer da AGU seguem
-**pendentes** nos dois.
+seguintes) e **Trajeto no mapa** (`requisicoes_trajetos`, seção própria). Trajeto no mapa: o dono informou em
+29/11/2026 que o parecer da AGU é favorável (referência e base legal **não informadas**). Localização do
+motorista: base legal e parecer seguem **pendentes**.
 
 ## Política de retenção (localização do motorista)
 
@@ -82,9 +83,8 @@ Via API REST do Supabase: `POST /rest/v1/rpc/expurgar_localizacoes_vencidas` com
 
 ## Trajeto no mapa (`trajeto_mapa`)
 
-Funcionamento e operação: [trajeto-mapa.md](trajeto-mapa.md). **Não há parecer nem base legal aprovados**: as
-respostas do dono em [fase0-mapa-trajeto.md](fase0-mapa-trajeto.md) (D3, D4, D12) não substituem o parecer (D1).
-Não ligar em produção antes dele.
+Funcionamento e operação: [trajeto-mapa.md](trajeto-mapa.md). **Parecer da AGU:** o dono informou em 29/11/2026
+que é favorável; número de referência e base legal não foram informados (registrar aqui quando houver).
 
 **Finalidade:** preencher o trajeto da requisição com origem, destino, distância e tempo estimados. Não há
 rastreamento.

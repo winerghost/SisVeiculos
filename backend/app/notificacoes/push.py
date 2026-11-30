@@ -38,6 +38,8 @@ TIPOS_PUSH = frozenset(
         "motorista_removido",
         "viagem_cancelada_motorista",
         "checklist_avaria",
+        "mensagem_requisicao",
+        "mensagem_motorista",
     }
 )
 DESTINO_PADRAO = "/notificacoes"

@@ -1,7 +1,7 @@
 # Trajeto no mapa (`trajeto_mapa`)
 
 Recurso opcional, desligado por padrão. LGPD: [lgpd-localizacao.md](lgpd-localizacao.md). Decisões:
-[fase0-mapa-trajeto.md](fase0-mapa-trajeto.md). **Ligar em produção só após o parecer da AGU (pendente).**
+[fase0-mapa-trajeto.md](fase0-mapa-trajeto.md). Parecer da AGU: o dono informou em 29/11/2026 que é favorável (referência não informada).
 
 ## Como funciona
 
@@ -37,7 +37,7 @@ não numérico volta ao padrão; fora da faixa é ajustado ao limite da faixa.
 
 ## Como ligar (checklist)
 
-1. [ ] Parecer do encarregado da AGU favorável (HeiGIT e OpenFreeMap).
+1. [x] Parecer do encarregado da AGU favorável (informado pelo dono em 29/11/2026; registrar a referência).
 2. [ ] Quatro migrations aplicadas **antes** do `--build`: `20261210120000`, `20261211120000`, `20261211120100` e
    `20261211120200` (ver [deploy-vps.md](deploy-vps.md)).
 3. [ ] Job do expurgo ativo (uma linha, `active = true`):
@@ -89,7 +89,7 @@ Trocar a chave: `.env` e `docker compose up -d`. Desligar em Configurações lim
 
 ## Pendências em aberto
 
-- Parecer da AGU, base legal e decisões de [lgpd-localizacao.md](lgpd-localizacao.md), inclusive o destino exato.
+- Referência do parecer, base legal e decisões de [lgpd-localizacao.md](lgpd-localizacao.md), inclusive o destino exato.
 - Confirmar o formato do cabeçalho `Authorization` no host novo (marcado PENDENTE em `provedores.py`) com uma
   chamada real, e a qualidade da busca na região.
 - Termos, cota, retenção e licença da HeiGIT; plano e titular da conta (D11).

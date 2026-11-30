@@ -15,6 +15,7 @@ from typing import Any
 
 from app.errors import (
     ChecklistObrigatorio,
+    Conflito,
     KmAltoConfirmar,
     NaoEncontrado,
     RecursoDesligado,
@@ -29,6 +30,8 @@ from app.modelos import Configuracoes, Perfil, Requisicao
 from app.notificacoes import Notificador, NotificadorNulo
 from app.repositorios.auth_admin import AuthAdmin
 from app.repositorios.base import Repositorio
+from app.services import avaliacao as avaliacoes
+from app.services import mensagens
 from app.services.chegada import ESTADOS_COM_PREVISAO, chegada_prevista
 from app.services.filtros_listagem import validar_filtros_listagem
 from app.services.fotos_exibicao import FotosExibicao
@@ -130,6 +133,7 @@ TRANSICOES: dict[str, Transicao] = {
 # Categoria de cada ação (fonte única; o front só agrupa e ordena, nunca decide). `cancelar` é
 # "decidir" para a equipe e "solicitar" para o dono sem papel de equipe (ver `_categoria`).
 CATEGORIA_ACAO: dict[str, str] = {
+    "avaliar_viagem": "solicitar",
     "cancelar": "decidir",
     "autorizar": "decidir",
     "negar": "decidir",
@@ -140,6 +144,7 @@ CATEGORIA_ACAO: dict[str, str] = {
     "ver_localizacao": "consultar",
     "compartilhar_imagem": "consultar",
     "ver_trajeto_mapa": "consultar",
+    "ver_mensagens": "consultar",
     "arquivar": "organizar",
     "desarquivar": "organizar",
 }
@@ -465,10 +470,13 @@ class ServicoRequisicoes:
         arquivadas: set[str] | None = None,
         *,
         tem_trajeto: bool = False,
+        pode_avaliar: bool = False,
+        detalhe: bool = False,
     ) -> list[str]:
         """Ações da requisição para este usuário. `arquivadas`: ids que ele já arquivou (lote);
         None consulta o banco só para o caso necessário. `tem_trajeto`: recurso do mapa ligado e
-        trajeto gravado (só o detalhe informa; nunca nas listas)."""
+        trajeto gravado (só o detalhe informa; nunca nas listas). `pode_avaliar`: idem, para a
+        avaliação da viagem. `detalhe`: libera as ações que só existem no detalhe."""
         config = config or self._repo.ler_configuracoes()
         acoes = [a for a in TRANSICOES if self._pode(a, perfil, req, config)]
         if self._pode_atribuir(perfil, req, config):
@@ -483,6 +491,11 @@ class ServicoRequisicoes:
             acoes.append("compartilhar_imagem")
         if tem_trajeto:
             acoes.append("ver_trajeto_mapa")
+        com_mensagens = detalhe and config.comunicacao_requisicao
+        if com_mensagens and mensagens.pode_participar(perfil, req, config):
+            acoes.append("ver_mensagens")
+        if pode_avaliar:
+            acoes.append("avaliar_viagem")
         if self._pode_arquivar(perfil, req, config):
             if arquivadas is None:
                 arquivadas = self._repo.ids_arquivados(perfil.id, {req["id"]})
@@ -635,6 +648,8 @@ class ServicoRequisicoes:
         arquivadas = self._arquivadas_do_usuario(perfil, reqs, config)
         seletor = self._seletor_para_autorizar(perfil, reqs, config)
         duracoes = self._duracoes_previstas(reqs, config)
+        # Só no detalhe (como o mapa): as listas não consultam nem oferecem a avaliação.
+        da_avaliacao = self._avaliacao(perfil, reqs[0], config, agora) if detalhe else {}
         return [
             {
                 **self._sem_equipe(r, staff, perfil),
@@ -649,7 +664,12 @@ class ServicoRequisicoes:
                     config,
                     arquivadas,
                     tem_trajeto=detalhe and config.trajeto_mapa and self._tem_trajeto(r["id"]),
+                    pode_avaliar=da_avaliacao.get("pode", False),
+                    detalhe=detalhe,
                 ),
+                # Sempre presentes; só o detalhe preenche, para quem pode ver ou avaliar.
+                "avaliacao": da_avaliacao.get("avaliacao"),
+                "avaliacao_ate": da_avaliacao.get("ate"),
                 # Preferência pessoal de quem consulta (false para quem não pode arquivar).
                 "arquivada": r["id"] in arquivadas,
                 # no_prazo | proximo (<= 10 min) | atrasado; null fora de solicitada/autorizada.
@@ -685,8 +705,18 @@ class ServicoRequisicoes:
         arquivadas: set[str],
         *,
         tem_trajeto: bool,
+        pode_avaliar: bool,
+        detalhe: bool,
     ) -> dict[str, Any]:
-        acoes = self.acoes_permitidas(perfil, r, config, arquivadas, tem_trajeto=tem_trajeto)
+        acoes = self.acoes_permitidas(
+            perfil,
+            r,
+            config,
+            arquivadas,
+            tem_trajeto=tem_trajeto,
+            pode_avaliar=pode_avaliar,
+            detalhe=detalhe,
+        )
         return {"acoes_permitidas": acoes, "grupos_acao": self.grupos_acao(perfil, acoes)}
 
     def _arquivadas_do_usuario(
@@ -753,6 +783,42 @@ class ServicoRequisicoes:
         return saida
 
     # -- leitura (anti-IDOR) --------------------------------------------------------
+    # -- avaliação da viagem -----------------------------------------------------------
+    def _avaliacao(
+        self, perfil: Perfil, req: Requisicao, config: Configuracoes, agora: datetime
+    ) -> dict[str, Any]:
+        """{avaliacao, pode, ate} do detalhe; vazio com o recurso desligado, antes da conclusão,
+        para quem não pode ver ou se a leitura falhar (o detalhe não depende dela)."""
+        fim = avaliacoes.prazo_final(req)
+        if not config.avaliacao_viagem or fim is None or not avaliacoes.pode_ver(perfil, req):
+            return {}
+        try:
+            feita = self._repo.obter_avaliacao(req["id"])
+        except Exception as exc:  # noqa: BLE001 - só o tipo vai ao log
+            log.warning("avaliacao_viagem: consulta indisponivel (%s)", type(exc).__name__)
+            return {}
+        if feita is not None:
+            return {"avaliacao": feita}
+        if req["usuario_id"] != perfil.id or agora > fim:
+            return {}
+        return {"pode": True, "ate": fim.astimezone(UTC).isoformat()}
+
+    def avaliar(self, perfil: Perfil, requisicao_id: str, corpo: Any) -> dict[str, Any]:
+        config = self._repo.ler_configuracoes()
+        if not config.avaliacao_viagem:
+            raise RecursoDesligado(avaliacoes.MSG_DESLIGADA)
+        req = self.obter(perfil, requisicao_id)  # alheia: 404
+        if req["usuario_id"] != perfil.id:
+            raise SemPermissao(avaliacoes.MSG_SO_DONO)
+        fim = avaliacoes.prazo_final(req)
+        if fim is None:
+            raise TransicaoInvalida(avaliacoes.MSG_NAO_CONCLUIDA)
+        if self._relogio() > fim:
+            raise Conflito(avaliacoes.MSG_PRAZO, "avaliacao_prazo_encerrado")
+        nota, comentario = avaliacoes.validar_corpo(corpo)
+        self._repo.avaliar_viagem(req["id"], perfil.id, nota, comentario)
+        return self.apresentar(perfil, req)
+
     def obter(self, perfil: Perfil, requisicao_id: str) -> Requisicao:
         req = self._repo.obter_requisicao(validar_uuid(requisicao_id))
         if perfil.role == "motorista":
@@ -978,9 +1044,7 @@ class ServicoRequisicoes:
             log.warning("trajeto_mapa: consulta indisponivel (%s)", type(exc).__name__)
             return False
 
-    def _duracoes_previstas(
-        self, reqs: list[Requisicao], config: Configuracoes
-    ) -> dict[str, int]:
+    def _duracoes_previstas(self, reqs: list[Requisicao], config: Configuracoes) -> dict[str, int]:
         """Uma consulta para o lote. Best-effort: falhou, as previsões ficam null."""
         if not (config.chegada_prevista and config.trajeto_mapa):
             return {}

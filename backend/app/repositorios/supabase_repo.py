@@ -44,6 +44,14 @@ from app.errors import (
 )
 from app.modelos import Configuracoes, Perfil, Requisicao
 from app.repositorios.cliente_http import criar_cliente_supabase
+from app.services.avaliacao import CAMPOS_AVALIACAO
+from app.services.avaliacao import MSG_DESLIGADA as MSG_AVALIACAO_DESLIGADA
+from app.services.avaliacao import MSG_DUPLICADA as MSG_AVALIACAO_DUPLICADA
+from app.services.avaliacao import MSG_NAO_CONCLUIDA as MSG_AVALIACAO_NAO_CONCLUIDA
+from app.services.avaliacao import MSG_PRAZO as MSG_AVALIACAO_PRAZO
+from app.services.mensagens import CAMPOS_MENSAGEM, MSG_ENCERRADA, MSG_JA_OCULTADA, MSG_REQUISICAO
+from app.services.mensagens import MSG_DESLIGADA as MSG_MENSAGENS_DESLIGADAS
+from app.services.mensagens import MSG_TEXTO as MSG_MENSAGEM_TEXTO
 
 log = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -75,7 +83,8 @@ COLUNAS_CONFIG = (
     "notificacao_email_criticos,motorista,motorista_registra,motorista_localizacao,"
     "vigilante_km,autorizador_decide_propria,autorizador_km,motorista_km,notificacao_push,"
     "indicador_conectividade,feedback_tatil,leitor_qr_veiculos,voz_campos,passkeys,"
-    "compartilhar_imagem,trajeto_mapa,chegada_prevista"
+    "compartilhar_imagem,trajeto_mapa,chegada_prevista,avaliacao_viagem,"
+    "comunicacao_requisicao"
 )
 
 
@@ -245,6 +254,8 @@ def _configuracoes(r: dict[str, Any]) -> Configuracoes:
         compartilhar_imagem=bool(r.get("compartilhar_imagem")),
         trajeto_mapa=bool(r.get("trajeto_mapa")),
         chegada_prevista=bool(r.get("chegada_prevista")),
+        avaliacao_viagem=bool(r.get("avaliacao_viagem")),
+        comunicacao_requisicao=bool(r.get("comunicacao_requisicao")),
     )
 
 
@@ -395,6 +406,24 @@ def traduzir_erro_banco(e: APIError, *, admin: bool = False) -> ErroApi:
     """Converte erro do PostgREST/Postgres em erro de API com mensagem clara."""
     codigo = str(getattr(e, "code", "") or "")
     texto = f"{getattr(e, 'message', '')} {getattr(e, 'details', '')}"
+    if codigo == "AG062":  # avaliação desligada entre a leitura da flag e a gravação
+        return RecursoDesligado(MSG_AVALIACAO_DESLIGADA)
+    if codigo == "AG063":
+        return NaoEncontrado("Requisição não encontrada.")
+    if codigo == "AG064":
+        return TransicaoInvalida(MSG_AVALIACAO_NAO_CONCLUIDA)
+    if codigo == "AG065":
+        return Conflito(MSG_AVALIACAO_PRAZO, "avaliacao_prazo_encerrado")
+    if codigo == "23505" and "avaliacoes_viagem" in texto:  # PK: uma avaliação por requisição
+        return Conflito(MSG_AVALIACAO_DUPLICADA, "viagem_ja_avaliada")
+    if codigo == "AG066":  # mensagens desligadas entre a leitura da flag e a chamada
+        return RecursoDesligado(MSG_MENSAGENS_DESLIGADAS)
+    if codigo == "AG067":  # inexistente ou sem acesso: mesma resposta
+        return NaoEncontrado(MSG_REQUISICAO)
+    if codigo == "AG068":
+        return Conflito(MSG_ENCERRADA, "requisicao_encerrada")
+    if codigo == "AG069":
+        return Conflito(MSG_JA_OCULTADA, "mensagem_ja_ocultada")
     if codigo == "23505" and INDICE_VEICULO_ABERTO in texto:
         return VeiculoOcupado(MSG_VEICULO_OCUPADO)
     if codigo == "23505":
@@ -760,6 +789,57 @@ class SupabaseRepositorio:
             .execute()
         )
         return {t["requisicao_id"]: t["duracao_s"] for t in res.data or []}
+
+    def avaliar_viagem(
+        self, requisicao_id: str, usuario_id: str, nota: int, comentario: str | None
+    ) -> None:
+        params = {
+            "p_requisicao_id": requisicao_id,
+            "p_usuario_id": usuario_id,
+            "p_nota": nota,
+            "p_comentario": comentario,
+        }
+        _exec(lambda: self._c.rpc("avaliar_viagem", params).execute(), repetir_lock=True)
+
+    def obter_avaliacao(self, requisicao_id: str) -> dict[str, Any] | None:
+        res = _exec(
+            lambda: self._c.table("avaliacoes_viagem")
+            .select(",".join(CAMPOS_AVALIACAO))
+            .eq("requisicao_id", requisicao_id)
+            .limit(1)
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
+    def enviar_mensagem(self, requisicao_id: str, autor_id: str, texto: str) -> None:
+        params = {"p_requisicao_id": requisicao_id, "p_autor_id": autor_id, "p_texto": texto}
+
+        def _executar() -> Any:
+            try:
+                return self._c.rpc("enviar_mensagem", params).execute()
+            except APIError as e:
+                # Só aqui 23514 é o texto; o detalhe do banco (que o traria) é descartado.
+                if str(getattr(e, "code", "") or "") == "23514":
+                    raise RequisicaoInvalida(
+                        MSG_MENSAGEM_TEXTO, "mensagem_invalida", campo="texto"
+                    ) from None
+                raise
+
+        _exec(_executar, repetir_lock=True)
+
+    def listar_mensagens(self, requisicao_id: str, usuario_id: str) -> list[dict[str, Any]]:
+        params = {"p_requisicao_id": requisicao_id, "p_usuario_id": usuario_id}
+        res = _exec(lambda: self._c.rpc("listar_mensagens", params).execute())
+        return [{c: m.get(c) for c in CAMPOS_MENSAGEM} for m in res.data or []]
+
+    def ocultar_mensagem(self, mensagem_id: str, admin_id: str) -> str:
+        params = {"p_mensagem_id": mensagem_id, "p_admin_id": admin_id}
+        res = _exec(lambda: self._c.rpc("ocultar_mensagem", params).execute(), repetir_lock=True)
+        dados = res.data[0] if isinstance(res.data, list) and res.data else res.data
+        if not isinstance(dados, dict) or not dados.get("requisicao_id"):
+            log.error("erro_banco resposta_invalida rpc=ocultar_mensagem")
+            raise ErroInterno("Serviço de dados indisponível. Tente novamente.")
+        return str(dados["requisicao_id"])
 
     def obter_requisicao(self, requisicao_id: str) -> Requisicao | None:
         res = _exec(
@@ -1376,7 +1456,10 @@ class SupabaseRepositorio:
         if not isinstance(dados, dict):
             log.error("erro_banco resposta_invalida rpc=atualizacoes_versao")
             raise ErroInterno("Serviço de dados indisponível. Tente novamente.")
-        for chave in ("requisicoes", "notificacoes", "veiculos", "configuracoes"):
+        # Banco anterior à migration das mensagens não devolve a chave: vale '0'.
+        dados = {"mensagens": "0", **dados}
+        chaves = ("requisicoes", "notificacoes", "veiculos", "configuracoes", "mensagens")
+        for chave in chaves:
             if not isinstance(dados.get(chave), str):
                 log.error("erro_banco resposta_invalida rpc=atualizacoes_versao")
                 raise ErroInterno("Serviço de dados indisponível. Tente novamente.")
@@ -1386,7 +1469,7 @@ class SupabaseRepositorio:
             raise ErroInterno("Serviço de dados indisponível. Tente novamente.")
         nao_lidas = _inteiro_do_rpc(dados, "nao_lidas", "atualizacoes_versao")
         return {
-            **{k: dados[k] for k in ("requisicoes", "notificacoes", "veiculos", "configuracoes")},
+            **{k: dados[k] for k in chaves},
             "usuarios": usuarios,
             "nao_lidas": nao_lidas,
         }

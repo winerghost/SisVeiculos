@@ -24,11 +24,16 @@ ANO_MIN, ANO_MAX = 2000, 2100  # recusa datas absurdas em hora_saida
 
 
 def limpar_texto(valor: str, *, permitir_quebra: bool = False) -> str:
-    """Normaliza em NFC e remove caracteres de controle/formatação (mantém a quebra de linha)."""
+    """Normaliza em NFC e remove caracteres de controle/formatação.
+
+    Com `permitir_quebra`, a quebra de linha é mantida e os separadores Unicode U+2028/U+2029
+    viram quebra: o CHECK do banco pode recusá-los, e a recusa iria ao log do Postgres com o
+    texto junto."""
     quebra = chr(10)
     valor = unicodedata.normalize("NFC", valor)
     if permitir_quebra:
         valor = valor.replace(chr(13) + quebra, quebra).replace(chr(13), quebra)
+        valor = valor.replace(chr(0x2028), quebra).replace(chr(0x2029), quebra)
     return "".join(
         c
         for c in valor

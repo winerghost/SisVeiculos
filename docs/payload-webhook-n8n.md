@@ -187,3 +187,7 @@ coberto pelo teste de regressão `test_toda_chave_da_requisicao_vai_em_detalhes_
 `requisicao.motorista_alterado`), `backend/tests/test_motivo.py` (`negacao.motivo` e
 `cancelamento.motivo`), `backend/tests/test_trajeto_mapa_requisicao.py` (`trajeto_mapa`),
 `backend/tests/test_chegada_prevista.py` (`chegada_prevista_em`).
+
+Fora do webhook por decisão do dono (29/11/2026): a avaliação da viagem (nota e comentário), que não gera evento
+nem entra em nenhum bloco. Ver [avaliacao-viagem.md](avaliacao-viagem.md). As mensagens da requisição também nunca
+vão ao n8n ([comunicacao-requisicao.md](comunicacao-requisicao.md)).

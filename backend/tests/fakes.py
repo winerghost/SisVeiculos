@@ -29,6 +29,7 @@ from tests.fakes_checklist import ChecklistMemoria
 from tests.fakes_dados import DadosMemoria
 from tests.fakes_dashboards import DashboardsMemoria
 from tests.fakes_foto import FotoPerfilMemoria
+from tests.fakes_mensagens import MensagensMemoria
 from tests.fakes_notificacoes import NotificacoesMemoria
 from tests.fakes_push import PushMemoria
 from tests.fakes_relatorios import RelatoriosMemoria
@@ -68,6 +69,7 @@ class RepoMemoria(
     NotificacoesMemoria,
     PushMemoria,
     AtualizacoesMemoria,
+    MensagensMemoria,
 ):
     def __init__(self) -> None:
         self._init_admin()
@@ -79,6 +81,7 @@ class RepoMemoria(
         self._init_notificacoes()
         self._init_push()
         self._init_atualizacoes()
+        self._init_mensagens()
         self._seq_eventos = 0
         self.chamadas_listagem: list[dict[str, Any]] = []  # busca/ordem recebidas
         self.chamadas_calendario: list[dict[str, str]] = []
@@ -91,6 +94,7 @@ class RepoMemoria(
         self.localizacoes: list[dict[str, Any]] = []
         # Tabela `requisicoes_trajetos` (dado sensível): requisicao_id -> linha.
         self.trajetos: dict[str, dict[str, Any]] = {}
+        self.avaliacoes: dict[str, dict[str, Any]] = {}
         # Tabela `requisicoes_arquivadas`: (usuario_id, requisicao_id) -> arquivada_em (PK).
         self.arquivadas: dict[tuple[str, str], str] = {}
         self.chamadas_rpc_motorista: list[dict[str, Any]] = []
@@ -195,6 +199,35 @@ class RepoMemoria(
 
     def duracoes_trajetos(self, requisicao_ids: set[str]) -> dict[str, int]:
         return {i: t["duracao_s"] for i, t in self.trajetos.items() if i in requisicao_ids}
+
+    def avaliar_viagem(
+        self, requisicao_id: str, usuario_id: str, nota: int, comentario: str | None
+    ) -> None:
+        with self._lock:  # a chave primária decide a corrida, como no banco
+            if not self.config.avaliacao_viagem:
+                raise erro_db("AG062", "A avaliação da viagem está desligada em Configurações.")
+            if requisicao_id in self.avaliacoes:
+                raise erro_db("23505", 'duplicate key value violates "avaliacoes_viagem_pkey"')
+            self.avaliacoes[requisicao_id] = {
+                "nota": nota,
+                "comentario": comentario,
+                "registrada_em": datetime.now(UTC).isoformat(),
+            }
+            self.eventos.append(
+                {
+                    "tabela": "requisicoes",
+                    "registro_id": requisicao_id,
+                    "acao": "viagem_avaliada",
+                    "ator_id": usuario_id,
+                    "de": None,
+                    "para": None,
+                    "detalhes": {"recurso": "avaliacao_viagem"},
+                }
+            )
+
+    def obter_avaliacao(self, requisicao_id: str) -> dict[str, Any] | None:
+        feita = self.avaliacoes.get(requisicao_id)
+        return dict(feita) if feita else None
 
     def resumo_trajeto(self, requisicao_id: str) -> dict[str, Any] | None:
         t = self.trajetos.get(requisicao_id)

@@ -26,7 +26,8 @@ from typing import Any
 from app.modelos import Configuracoes, Perfil
 from app.repositorios.base import Repositorio
 
-RECURSOS_COMUNS = ("requisicoes", "notificacoes", "veiculos", "configuracoes")
+# `mensagens`: marcador próprio, para a conversa atualizar sem recarregar as listas.
+RECURSOS_COMUNS = ("requisicoes", "notificacoes", "veiculos", "configuracoes", "mensagens")
 RECURSO_ADMIN = "usuarios"
 TAMANHO_VERSAO = 16  # hex (64 bits): suficiente para detectar mudança, curto no fio
 ROTULO_CHAVE = b"sisveiculos/atualizacoes/v1"

@@ -117,7 +117,9 @@ def test_funcao_security_definer_search_path_vazio() -> None:
 def test_forma_por_papel(cena: Cena) -> None:
     for uid in (cena.sol_a, cena.aut, cena.mot, cena.vig):
         v = versao(uid)
-        assert set(v) == {"requisicoes", "notificacoes", "veiculos", "configuracoes", "usuarios", "nao_lidas"}
+        assert set(v) == {
+            "requisicoes", "notificacoes", "veiculos", "configuracoes", "usuarios", "nao_lidas", "mensagens",
+        }  # fmt: skip
         assert v["usuarios"] is None and isinstance(v["nao_lidas"], int)
     assert isinstance(versao(cena.admin)["usuarios"], str)
 
